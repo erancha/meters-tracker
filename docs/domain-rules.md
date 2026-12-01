@@ -198,6 +198,7 @@ before every other one names the next reading and says there is no reading befor
   stretch's days: the allowance is the amount × the days from the start reading's date to the
   end reading's date × 12 / 365, rounded to 2 decimal places. The line's charge after it is
   never below zero, so an unused allowance stays with the owner and never lowers another line.
+  A card shows a line's allowance only when a tariff prices the line.
 - **Amount to pay.** A bill's total is the sum of its lines' amounts; its amount due is the sum
   of their charges after allowances; its amount to pay is the amount due rounded down to a
   multiple of 10, with or without prepaid amounts. The card shows the exact amount due struck

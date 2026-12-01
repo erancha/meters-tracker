@@ -487,19 +487,21 @@ def _bill_line(line: dict) -> list[str]:
     return [text, *_allowance_lines(line), *changed]
 
 
+def _deducts(amount: float | None, allowance: float | None) -> bool:
+    """Whether a prepaid allowance is shown: only against a priced charge, since a deduction from
+    a charge no tariff prices yet reads as a charge of its own."""
+    return amount is not None and allowance is not None
+
+
 def _allowance_lines(line: dict) -> list[str]:
     """A line's prepaid allowance and its charge after it; none when the apartment prepays
-    nothing for the line's type."""
-    if line["allowance"] is None:
+    nothing for the line's type or no tariff prices the line."""
+    if not _deducts(line["amount"], line["allowance"]):
         return []
     days = (parse_iso(line["end"]["date"]) - parse_iso(line["start"]["date"])).days
-    after = (
-        ""
-        if line["amount"] is None
-        else f" · לחיוב {_shekels(charged(line['amount'], line['allowance']))}"
-    )
+    after = _shekels(charged(line["amount"], line["allowance"]))
     head = f"בניכוי תשלום מראש ({number(days)} ימים × {prepaid_text(line['prepaid'])} לחודש)"
-    return [f"{head}: {_shekels(line['allowance'])}{after}"]
+    return [f"{head}: {_shekels(line['allowance'])} · לחיוב {after}"]
 
 
 def bill_start_note(meter_type, start: date, billed: bool) -> str:
@@ -1002,7 +1004,8 @@ READINGS_RUN_BACK = "הקריאות יורדות, אין צריכה תקינה"
 
 
 def _figures_text(meter_type, figures) -> str:
-    """A stretch's units and charge; None is a meter with no unbilled use."""
+    """A stretch's units, its charge and, against a priced charge, its prepaid allowance; None is
+    a meter with no unbilled use."""
     if figures is None:
         return "אין צריכה שלא חויבה"
     if figures.units < 0:
@@ -1010,7 +1013,7 @@ def _figures_text(meter_type, figures) -> str:
     unit = UNITS[meter_type]
     parts = [f"{number(figures.units)} {unit}"]
     parts.append("אין חיוב" if figures.amount is None else f"חיוב {_shekels(figures.amount)}")
-    if figures.allowance is not None:
+    if _deducts(figures.amount, figures.allowance):
         parts.append(f"בניכוי תשלום מראש {_shekels(figures.allowance)}")
     return ", ".join(parts)
 
