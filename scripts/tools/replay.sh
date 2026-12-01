@@ -15,10 +15,10 @@
 # delete, deletes nothing, replays nothing, and exits 1.
 #
 # The script invokes the api Lambda directly, with the JWT claims the sign-in would give the
-# address, and walks: the welcome, the opening photo, the typed property and apartment, a typed
-# period start that puts today in the period's last week, the top number, the closing photo,
-# the close, typed tariffs and the charge they price, then the statement's tariffs card and a
-# typed cancel. It prints every reply and card, and exits 1 on the first card of another kind or
+# address, and walks: the welcome, the opening photo, the typed property and apartment, the
+# usual hint, a typed opening date that hint before today, the top number, the closing photo,
+# the bill it suggests, typed tariffs that price the bill, then the statement's tariffs card and
+# a typed cancel. It prints every reply and card, and exits 1 on the first card of another kind or
 # status other than 200. A failed AWS call stops it with one line naming the cause, exit 2.
 # Each photo read and each typed message is a billed model call: five for a run, and three more
 # with --statement (the statement photo is read as a meter, then as a statement). The photos

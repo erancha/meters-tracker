@@ -32,7 +32,7 @@ def _s3():
 def _neighbour(store, s3):
     store.access_put_if_absent(NEIGHBOUR, NEIGHBOUR, "owner")
     store.put_meter(NEIGHBOUR, {"serial": "N-1", "apartment_id": "a", "type": "water"})
-    store.put_period(NEIGHBOUR, "a", {"start": "2026-09-01", "months": 2, "closed_on": None})
+    store.put_bill(NEIGHBOUR, "a", {"created": "c1", "meters": [], "total": 0})
     s3.put_object(Bucket=FILES_BUCKET, Key=f"{NEIGHBOUR}/images/1.jpg", Body=b"n")
 
 
@@ -56,7 +56,7 @@ def test_plan_holds_only_the_accounts_own_rows_and_files(env, ddb):
         "properties": 0,
         "apartments": 0,
         "meters": 0,
-        "periods": 0,
+        "bills": 0,
         "readings": 0,
         "tariffs": 0,
         "pending": 2,
@@ -71,8 +71,9 @@ def test_plan_takes_rows_keyed_by_the_account_and_a_hash(env, ddb):
     apartment = kit.apartment()
     kit.meter(apartment, "E-1", "electricity", [])
     kit.store.put_reading(OWNER, "E-1", {"date": "2026-09-01", "seq": "s", "value": 1})
+    kit.store.put_bill(OWNER, apartment["id"], {"created": "c1", "meters": [], "total": 0})
     planned = plan(_tables(ddb), _s3(), FILES_BUCKET, OWNER)
-    assert [k["pk"] for k in planned.rows["periods"]] == [f"{OWNER}#{apartment['id']}"]
+    assert [k["pk"] for k in planned.rows["bills"]] == [f"{OWNER}#{apartment['id']}"]
     assert [k["pk"] for k in planned.rows["readings"]] == [f"{OWNER}#E-1"]
     assert len(planned.rows["properties"]) == len(planned.rows["apartments"]) == 1
 
@@ -93,7 +94,7 @@ def test_execute_deletes_the_plan_and_leaves_other_accounts(env, ddb):
     assert after.files == []
     assert kit.store.access_get(NEIGHBOUR) is not None
     assert len(kit.store.meters(NEIGHBOUR)) == 1
-    assert len(kit.store.periods(NEIGHBOUR, "a")) == 1
+    assert len(kit.store.bills(NEIGHBOUR, "a")) == 1
     listed = s3.list_objects_v2(Bucket=FILES_BUCKET)["Contents"]
     assert [o["Key"] for o in listed] == [f"{NEIGHBOUR}/images/1.jpg"]
 

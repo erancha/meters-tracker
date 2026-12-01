@@ -1,7 +1,7 @@
-"""DynamoDB access across the nine app tables: access, properties, apartments, meters, periods,
-readings, tariffs, pending and messages. Each table holds one kind of record as plain attributes
-beside the pk/sk keys (access has no sk). Numbers cross the boundary as float/int in app code
-and as Decimal inside DynamoDB; the conversion lives here and nowhere else.
+"""DynamoDB access across the nine app tables: access, properties, apartments, meters, bills,
+readings, tariffs, pending and messages. Each table holds one kind of record as plain
+attributes beside the pk/sk keys (access has no sk). Numbers cross the boundary as float/int in app
+code and as Decimal inside DynamoDB; the conversion lives here and nowhere else.
 
 Core pieces:
 - Store.from_env: binds each table from its <NAME>_TABLE environment variable
@@ -10,16 +10,20 @@ Core pieces:
   has just written
 - one method family per table, constructing the pk/sk each record is stored under
 - row_key: the pk/sk a record is stored under, from its table, account and scope (the apartment
-  for a period, the meter for a reading); the per-record methods and apply share it
+  for a bill, the meter for a reading); the per-record methods and apply share it
 - apply: a set of puts and deletes across tables in one all-or-nothing transaction, refused with
   TooLarge before any write when it exceeds MAX_TRANSACTION_ITEMS; access rows are written under
   conditions, and AccessChanged says one failed
-- failed_photo_readings: the one read that spans accounts, a filtered scan of the
-  readings table
+- save_bill: a bill and the billed_to of each meter it covers in one transaction, each meter's
+  update conditioned on the billed_to the bill was computed from, and BillRaced says one changed
+- cancel_bill: the reverse, deleting a bill and moving its meters' billed_to back, each update
+  conditioned on the billed_to still being the bill's end
+- failed_photo_readings: every account's readings that carry failed photos, a filtered scan of
+  the readings table
 - photo_messages / failed_messages: the messages holding a photo's reading tag, and those still
   marked failed, across every day
-- delegates: an account's delegate rows, a filtered scan of the access table, which has the
-  address alone as its key
+- delegates / accounts: an account's delegate rows, and every owner's account, each a filtered
+  scan of the access table, which has the address alone as its key
 """
 
 import os
@@ -37,7 +41,7 @@ TABLE_NAMES = (
     "properties",
     "apartments",
     "meters",
-    "periods",
+    "bills",
     "readings",
     "tariffs",
     "pending",
@@ -78,14 +82,14 @@ def reading_key(date, seq) -> str:
 
 
 # Per table, the pk and sk a record is stored under, given its account and its scope: the
-# apartment id for a period, the meter serial for a reading, the user's address for a pending
-# item, None elsewhere.
+# apartment id for a bill, the meter serial for a reading, the user's address for a pending item,
+# None elsewhere.
 _ROW_KEYS = {
     "access": lambda account, scope, record: (record["email"], None),
     "properties": lambda account, scope, record: (account, record["id"]),
     "apartments": lambda account, scope, record: (account, record["id"]),
     "meters": lambda account, scope, record: (account, record["serial"]),
-    "periods": lambda account, scope, record: (_scoped(account, scope), record["start"]),
+    "bills": lambda account, scope, record: (_scoped(account, scope), record["created"]),
     "readings": lambda account, scope, record: (
         _scoped(account, scope),
         reading_key(record["date"], record["seq"]),
@@ -100,6 +104,11 @@ MAX_TRANSACTION_ITEMS = 100
 
 class TooLarge(Exception):
     """A set of writes exceeds what one transaction holds."""
+
+
+class BillRaced(Exception):
+    """A meter's billed_to changed since a bill was computed from it, or the bill a cancel names
+    is gone; nothing was written."""
 
 
 class AccessChanged(Exception):
@@ -264,6 +273,13 @@ class Store:
         )
         return sorted((_record(item) for item in items), key=lambda row: row["email"])
 
+    def accounts(self) -> list[str]:
+        """Every account, by its owner's address, from the owner rows of the access table."""
+        items = scan_all(
+            self._tables["access"], FilterExpression=Attr("role").eq(OWNER), ConsistentRead=True
+        )
+        return sorted(item["account"] for item in items)
+
     def properties(self, account) -> list:
         return self._query("properties", account)
 
@@ -275,16 +291,23 @@ class Store:
     def apartments(self, account) -> list:
         return self._query("apartments", account)
 
-    def put_apartment(self, account, property_id, name, period_start, period_months) -> dict:
+    def put_apartment(self, account, property_id, name, hint_months, prepaid: dict) -> dict:
+        """prepaid: the monthly prepaid amount per meter type, None for none."""
         record = {
             "id": secrets.token_hex(4),
             "property_id": property_id,
             "name": name,
-            "period_start": period_start,
-            "period_months": period_months,
+            "hint_months": hint_months,
+            "prepaid_electricity": prepaid["electricity"],
+            "prepaid_water": prepaid["water"],
+            "vacant": False,
+            "bill_declined_on": None,
         }
         self._put_row("apartments", account, None, record)
         return record
+
+    def update_apartment(self, account, apartment_id, **fields):
+        self._update_row("apartments", account, None, fields, id=apartment_id)
 
     def meter(self, account, serial):
         return self._get("meters", _key("meters", account, None, serial=serial))
@@ -298,17 +321,83 @@ class Store:
     def update_meter(self, account, serial, **fields):
         self._update_row("meters", account, None, fields, serial=serial)
 
-    def periods(self, account, apartment_id) -> list:
-        return self._query("periods", _scoped(account, apartment_id))
+    def bills(self, account, apartment_id) -> list:
+        return self._query("bills", _scoped(account, apartment_id))
 
-    def put_period(self, account, apartment_id, period):
-        self._put_row("periods", account, apartment_id, period)
+    def put_bill(self, account, apartment_id, bill):
+        self._put_row("bills", account, apartment_id, bill)
 
-    def update_period(self, account, apartment_id, start, remove=(), **fields):
-        self._update_row("periods", account, apartment_id, fields, remove, start=start)
+    def update_bill(self, account, apartment_id, created, remove=(), **fields):
+        self._update_row("bills", account, apartment_id, fields, remove, created=created)
 
-    def delete_period(self, account, apartment_id, start):
-        self._tables["periods"].delete_item(Key=_key("periods", account, apartment_id, start=start))
+    def delete_bill(self, account, apartment_id, created):
+        self._tables["bills"].delete_item(Key=_key("bills", account, apartment_id, created=created))
+
+    def save_bill(self, account, apartment_id, bill, starts: dict, ends: dict):
+        """Writes the bill and moves each of its meters' billed_to to ends[serial], all or none.
+        A meter's update holds only while its billed_to is still starts[serial], None for a meter
+        never billed, which is stored as null. Raises BillRaced otherwise."""
+        meters = self._tables["meters"].name
+        items = [{"Put": self._put_request("bills", account, apartment_id, bill)}]
+        for serial, start in starts.items():
+            expected = {"#billed": "billed_to"}
+            values = {":end": ends[serial]}
+            if start is None:
+                condition = "attribute_type(#billed, :null)"
+                values[":null"] = "NULL"
+            else:
+                condition = "#billed = :start"
+                values[":start"] = start
+            items.append(
+                {
+                    "Update": {
+                        "TableName": meters,
+                        "Key": _key("meters", account, None, serial=serial),
+                        "UpdateExpression": "SET #billed = :end",
+                        "ConditionExpression": condition,
+                        "ExpressionAttributeNames": expected,
+                        "ExpressionAttributeValues": values,
+                    }
+                }
+            )
+        self._transact_bill(items)
+
+    def _transact_bill(self, items):
+        """Writes a bill's transaction; BillRaced says one of its conditions failed."""
+        try:
+            self._client.transact_write_items(TransactItems=items)
+        except self._client.exceptions.TransactionCanceledException as error:
+            reasons = error.response["CancellationReasons"]
+            if any(reason["Code"] == "ConditionalCheckFailed" for reason in reasons):
+                raise BillRaced from error
+            raise
+
+    def cancel_bill(self, account, apartment_id, bill, restored: dict):
+        """Deletes the bill and moves each of its meters' billed_to back to restored[serial], None
+        for a meter the bill billed first, all or none. A meter's update holds only while its
+        billed_to is still the bill's end for it, and the delete only while the bill exists.
+        Raises BillRaced otherwise."""
+        meters = self._tables["meters"].name
+        delete = self._delete_request("bills", account, apartment_id, bill)
+        items = [{"Delete": {**delete, "ConditionExpression": "attribute_exists(pk)"}}]
+        for line in bill["meters"]:
+            serial = line["serial"]
+            items.append(
+                {
+                    "Update": {
+                        "TableName": meters,
+                        "Key": _key("meters", account, None, serial=serial),
+                        "UpdateExpression": "SET #billed = :restored",
+                        "ConditionExpression": "#billed = :end",
+                        "ExpressionAttributeNames": {"#billed": "billed_to"},
+                        "ExpressionAttributeValues": {
+                            ":restored": restored[serial],
+                            ":end": line["end"],
+                        },
+                    }
+                }
+            )
+        self._transact_bill(items)
 
     def readings(self, account, serial) -> list:
         return self._query("readings", _scoped(account, serial))
@@ -401,6 +490,10 @@ class Store:
 
     def set_message_reading(self, user, at, reading):
         self._update("messages", user, at, {"reading": reading})
+
+    def set_message_classified(self, user, at, classified: dict):
+        """Keeps on a typed request's message what the model classified it as, for the next."""
+        self._update("messages", user, at, {"classified": classified})
 
     def mark_message_failed(self, user, at):
         self._update("messages", user, at, {"failed": True})

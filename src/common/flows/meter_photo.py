@@ -4,20 +4,38 @@ the number printed on one is often the model number rather than a unique serial 
 meter's is the serial printed on it. A photo of no known meter family and no serial is read
 again as a previous statement, and one that is a statement is handed to the tariffs flow, dated
 like a reading. A water serial one character off exactly one live meter is taken as that
-meter's, and any other unknown serial is handed to the link flow. On a reading near the
-period's end, the close option or a typed vacate hands the apartment to the close flow after the
-reading is saved, and the reading's reply is built after the close, so it reports the closed
-period. The value, date and serial take a typed edit on every step. A value that is the meter's
-own serial is no reading, so the card asks for the reading; one that is far above what the
-meter's history makes plausible is questioned before it is saved.
+meter's, and any other unknown serial is handed to the link flow. The value, date and serial take
+a typed edit on every step. A value that is the meter's own serial is no reading, so the card
+asks for the reading; one that is far above what the meter's history makes plausible is
+questioned before it is saved.
 
-Steps: unreadable -> reading -> one of duplicate, lower_reading, jump, swap, propose_reclose,
-open_period, propose_close -> saved. A reading is never saved twice for one meter and date. A
-back-dated reading never displaces a confirmed closing reading without the user's choice. A
-two-number display's choice becomes the meter's only when a reading is saved. A failed read
+Steps: unreadable -> reading -> one of duplicate, lower_reading, above_next, jump, suggest_bill
+-> saved.
+- A reading dated on or before a billed meter's billing start is late: the dates up to that start
+  are billed already, so it is saved at once as history no bill counts, and its reply names the
+  bill that covers its date. On a day the meter already has a reading it is not saved: that
+  reading may be a bill's edge, which no card replaces, so the reply names it and the bill and
+  says to correct it or cancel the bill. Every other check is for a reading a bill will count,
+  so this one comes first.
+- duplicate: a reading of the same meter on the same date; replace swaps it for the new one, so
+  a reading is never saved twice for one meter and date, and a typed date for either reading
+  moves it off that day.
+- lower_reading / above_next / jump: a value below the previous reading, above the next one
+  (a reading dated before a lower one, unless that one is a reset), or far above the meter's
+  usual consumption.
+- suggest_bill: the meter has gone unbilled for its apartment's hint or longer, measured from
+  its billing start to this reading, so frequent readings never keep the question away. bill saves
+  the reading and opens a bill of the apartment; later saves it and records the declined
+  suggestion on the apartment. A vacant apartment, or one whose bill waits for this reading, is
+  not asked.
+
+A two-number display's choice becomes the meter's only when a reading is saved. A failed read
 leaves no pending row, and a retake, a photo sent after the unreadable card was shown, replaces
-that card, carrying its photos as the ones the model failed on. A re-close marks its period for a
-report that names the report it replaces, dated by the period's closing date before the move.
+that card, carrying its photos as the ones the model failed on. A photo sets aside a bill's
+question for a newer reading while it is read; a saved reading brings it back.
+
+A value typed on a bill's newer-reading question enters here too, as a reading card with no
+photo dated today.
 
 A photo the app dropped (cancelled, not a meter, a retired serial, a statement's) is reopened by a
 typed correction: read again from its stored copy, as the kind the owner gives, its typed fields
@@ -30,8 +48,11 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from common import dates, prompts, texts
+from common.account import reading_id
+from common.billing import apartment_meters, billing_start, covering_end, is_late, past_hint
 from common.dates import parse_iso
 from common.fields import (
+    METER_TYPES,
     PHOTO_KINDS,
     InvalidValue,
     UnknownField,
@@ -40,6 +61,7 @@ from common.fields import (
     parse,
 )
 from common.flows import (
+    AWAITING,
     CARD_TARGET,
     FAILURE_FIELDS,
     POSITIONS,
@@ -49,13 +71,13 @@ from common.flows import (
     add_failed_photos,
     apply_edits,
     ask,
+    bill,
     choose_position,
-    close_period,
-    current_period,
     decide,
     display_choice,
     drop,
     edit_read,
+    end_vacancy,
     failure_record,
     form_context,
     known_meter,
@@ -63,34 +85,23 @@ from common.flows import (
     make_card,
     new_item,
     not_understood,
-    period_change,
     place,
     propose,
-    put_period,
     reading_default,
     reading_options,
     reading_text,
     save_reading,
-    settle_back_dated,
     summary,
     tariffs,
 )
 from common.log import get_logger
 from common.model import MeterReadingResult, Operation, StatementResult
-from common.periods import (
-    apartment_meters,
-    is_closing_candidate,
-    joining_opens,
-    period_end,
-    within_reclose_window,
-)
 
 logger = get_logger(__name__)
 
 KIND = "meter_photo"
-SWAP_OPTIONS = ["reclose", "keep_open"]
 # The steps whose card rests on data["other"], a copy of a saved reading.
-OTHER_STEPS = ("duplicate", "lower_reading", "jump", "swap", "propose_reclose")
+OTHER_STEPS = ("duplicate", "lower_reading", "above_next", "jump")
 STATEMENT, METER = PHOTO_KINDS
 # The fields a typed correction may give a dropped photo, in the order they apply: an unreadable
 # card's, since the photo has no card until it is read again.
@@ -148,11 +159,15 @@ STEPS = {
     "reading": (reading_text, reading_options),
     "duplicate": (
         lambda d: texts.duplicate_reading(d["other"]["value"], _date(d, "other")),
-        lambda d: ["confirm"],
+        lambda d: ["replace", "reject"],
     ),
     "lower_reading": (
         lambda d: texts.lower_reading(d["other"], d["value"]),
         lambda d: ["misread", "replaced", "reset"],
+    ),
+    "above_next": (
+        lambda d: texts.above_next(d["other"], d["value"]),
+        lambda d: ["misread", "reject"],
     ),
     "jump": (
         lambda d: texts.jump_reading(
@@ -160,34 +175,28 @@ STEPS = {
         ),
         lambda d: ["confirm"],
     ),
-    "swap": (lambda d: texts.propose_swap(_date(d, "other")), lambda d: SWAP_OPTIONS),
-    "propose_reclose": (lambda d: texts.propose_reclose(_date(d, "other")), lambda d: SWAP_OPTIONS),
-    "open_period": (
-        lambda d: texts.propose_open(parse_iso(d["reading_date"])),
-        lambda d: ["confirm"],
-    ),
-    "propose_close": (
-        lambda d: texts.propose_close(parse_iso(d["period_end"]), parse_iso(d["reading_date"])),
-        lambda d: ["close", "keep_open"],
+    "suggest_bill": (
+        lambda d: texts.suggest_bill(
+            d["meter_type"], parse_iso(d["unbilled_since"]), d["apartment"]
+        ),
+        lambda d: ["bill", "later"],
     ),
 }
 
 
 # The answer each question card expects, which the browser shows as its primary button; a card
 # not listed offers confirm, or options with no usual answer.
-DEFAULTS = {
-    "lower_reading": "misread",
-    "swap": "reclose",
-    "propose_reclose": "reclose",
-    "propose_close": "close",
-}
+DEFAULTS = {"lower_reading": "misread", "suggest_bill": "bill"}
 
 
 def card(item) -> dict:
     data, step = item["data"], item["step"]
     text, options = STEPS[step]
     default = reading_default(data) if step == "reading" else DEFAULTS.get(step)
-    return make_card(item, step, text(data), options(data), default=default)
+    about = f"reading|{reading_id(data['serial'], data['other'])}" if step in OTHER_STEPS else None
+    # Only the suggestion asks a yes-or-no question whose yes is one button.
+    yes = "bill" if step == "suggest_bill" else None
+    return make_card(item, step, text(data), options(data), default=default, about=about, yes=yes)
 
 
 def form(item) -> dict:
@@ -237,11 +246,8 @@ def _step_holds(engine, user, item, meter) -> bool:
     data, step = item["data"], item["step"]
     if step in OTHER_STEPS:
         return data["other"] in engine.store.readings(user.account, meter["serial"])
-    current = current_period(engine, user, meter["apartment_id"])
-    if step == "open_period":
-        return current is None
-    if step == "propose_close":
-        return current is not None and period_end(current).isoformat() == data["period_end"]
+    if step == "suggest_bill":
+        return _unbilled_since(engine, user, meter, data) == data["unbilled_since"]
     return True
 
 
@@ -255,7 +261,7 @@ def start(
 ) -> list[Reply]:
     """reopen is None for a photo as it arrives, else the Reopen of a dropped photo read again.
     The data's as_meter marks a photo the owner says is a meter's."""
-    close_period.park_waiting(engine, user)
+    bill.park_waiting(engine, user)
     kind = None if reopen is None else reopen.kind
     data = {
         "image_key": image_key,
@@ -268,13 +274,13 @@ def start(
     engine.store.put_pending(user.email, item)
     try:
         result, statement = _read(engine, image, media_type, kind)
-        reading_date = _reading_date(engine, note, sent_on)
+        reading_date, date_is_sent_day = _reading_date(engine, note, sent_on)
     except Exception:
         engine.store.delete_pending(user.email, seq)
         raise
     if statement is not None:
         return tariffs.from_statement(engine, user, item, statement, reading_date)
-    _set_read(item, result, reading_date)
+    _set_read(item, result, reading_date, date_is_sent_day)
     if reopen is not None:
         _log_read(result, item["data"])
         return _reopened(engine, user, item, reopen)
@@ -282,6 +288,34 @@ def start(
     matched = _match_near_serial(engine, user, item["data"])
     _log_read(result, item["data"])
     return [*matched, *route(engine, user, item)]
+
+
+def typed(engine, user, serial, value) -> list[Reply]:
+    """A reading of the known meter serial typed with no photo, dated today: it shows the reading
+    card and passes the same checks as a photo's on confirm. A bill's newer-reading question is
+    set aside meanwhile, and the saved reading brings it back."""
+    bill.park_waiting(engine, user)
+    data = {
+        "image_key": None,
+        "message_at": None,
+        "read_started": dates.now().isoformat(),
+        "failed_photos": [],
+        "as_meter": True,
+        "meter_type": engine.store.meter(user.account, serial)["type"],
+        "serial": serial,
+        "serial_unreadable": False,
+        "serial_uncertain": False,
+        "candidates": [],
+        "handwritten_label": None,
+        "reading_date": engine.clock().isoformat(),
+        "date_is_sent_day": False,
+        "value": value,
+        "value_uncertain": False,
+        "resets": False,
+        "position": None,
+        "alternatives": None,
+    }
+    return route(engine, user, new_item(engine.stamp(), KIND, AWAITING, None, data))
 
 
 def _log_read(result: MeterReadingResult, data):
@@ -372,11 +406,12 @@ def meter_identity(result: MeterReadingResult) -> dict:
     }
 
 
-def _set_read(item, result: MeterReadingResult, reading_date):
+def _set_read(item, result: MeterReadingResult, reading_date, date_is_sent_day: bool):
     item["data"].update(
         result.model_dump(),
         **meter_identity(result),
         reading_date=reading_date,
+        date_is_sent_day=date_is_sent_day,
         value=None,
         value_uncertain=False,
         resets=False,
@@ -401,7 +436,7 @@ def ask_retake(engine, user, item) -> list[Reply]:
         candidates=[],
         handwritten_label=None,
     )
-    _set_read(item, nothing_read, engine.clock().isoformat())
+    _set_read(item, nothing_read, engine.clock().isoformat(), True)
     return _ask_unreadable(engine, user, item, texts.UNREADABLE_PHOTO)
 
 
@@ -449,12 +484,12 @@ def _absorb_superseded(engine, user, item):
         drop(engine, user, other, [])
 
 
-def _reading_date(engine, note, sent_on) -> str:
-    """The note's date, else sent_on, since a retry may read a photo days after it was sent. The
-    note is classified as an edit of a form holding only the date. A date that does not fit leaves
-    sent_on, which the card shows and a typed date corrects."""
+def _reading_date(engine, note, sent_on) -> tuple[str, bool]:
+    """The note's date, else sent_on, since a retry may read a photo days after it was sent, and
+    whether it is sent_on. The note is classified as an edit of a form holding only the date. A
+    date that does not fit leaves sent_on, which the card shows and a typed date corrects."""
     if note is None:
-        return sent_on
+        return sent_on, True
     sent_day = parse_iso(sent_on)
     intent = engine.model.classify(
         note, form_context({"date": sent_on}), sent_day, lambda query: prompts.NOTE_HAS_NO_RECORDS
@@ -464,11 +499,11 @@ def _reading_date(engine, note, sent_on) -> str:
         o.value for o in intent.operations if o.target == CARD_TARGET and o.field in (None, "date")
     ]
     if intent.intent != "edit" or not named:
-        return sent_on
+        return sent_on, True
     try:
-        return parse(field_for("card", "date"), named[0], sent_day)
+        return parse(field_for("card", "date"), named[0], sent_day), False
     except InvalidValue:
-        return sent_on
+        return sent_on, True
 
 
 def route(engine, user, item) -> list[Reply]:
@@ -527,9 +562,9 @@ def answer(engine, user, item, action) -> list[Reply]:
         return _check(engine, user, item)
     if step == "reading" and key == "confirm":
         return _check(engine, user, item)
-    if step == "duplicate" and key == "confirm":
+    if step == "duplicate" and key == "replace":
         return _replace(engine, user, item)
-    if step == "lower_reading" and key == "misread":
+    if step in ("lower_reading", "above_next") and key == "misread":
         data["value"] = None
         return [
             Reply(texts.misread()),
@@ -542,24 +577,19 @@ def answer(engine, user, item, action) -> list[Reply]:
         return _check(engine, user, item, lower_checked=True)
     if step == "jump" and key == "confirm":
         return _check(engine, user, item, jump_checked=True)
-    if step in ("swap", "propose_reclose") and key == "reclose":
-        return _reclose(engine, user, item)
-    if step == "open_period" and key == "confirm":
-        apartment, _ = place(engine, user, _meter(engine, user, data)["apartment_id"])
-        put_period(engine, user, apartment["id"], data["reading_date"], apartment["period_months"])
-        return _save(engine, user, item)
-    if key == "keep_open":
-        return _save(engine, user, item)
-    if step == "propose_close" and key in ("close", "vacate"):
+    if step == "suggest_bill" and key == "bill":
         apartment_id = _meter(engine, user, data)["apartment_id"]
         return _save(
             engine,
             user,
             item,
-            then=lambda: close_period.start(
-                engine, user, apartment_id, vacate=key == "vacate", at_once=True
-            ),
+            then=lambda: bill.start(engine, user, apartment_id, list(METER_TYPES)),
         )
+    if step == "suggest_bill" and key == "later":
+        apartment_id = _meter(engine, user, data)["apartment_id"]
+        today = engine.clock().isoformat()
+        engine.store.update_apartment(user.account, apartment_id, bill_declined_on=today)
+        return _save(engine, user, item)
     return not_understood(card(item), key)
 
 
@@ -573,6 +603,10 @@ def _check(engine, user, item, lower_checked=False, jump_checked=False) -> list[
     day = data["reading_date"]
     readings = engine.store.readings(user.account, meter["serial"])
     same_day = [r for r in readings if r["date"] == day]
+    if is_late(meter, readings, day):
+        if same_day:
+            return _refuse_late_same_day(engine, user, item, meter, readings, same_day[-1])
+        return _save_late(engine, user, item, meter, readings)
     if same_day:
         data["other"] = same_day[-1]
         return ask(engine, user, item, "duplicate", card)
@@ -580,29 +614,35 @@ def _check(engine, user, item, lower_checked=False, jump_checked=False) -> list[
     if not lower_checked and earlier and data["value"] < earlier[-1]["value"]:
         data["other"] = earlier[-1]
         return ask(engine, user, item, "lower_reading", card)
+    later = [r for r in readings if r["date"] > day]
+    if later and not later[0]["resets"] and data["value"] > later[0]["value"]:
+        data["other"] = later[0]
+        return ask(engine, user, item, "above_next", card)
     if not jump_checked and earlier and not data["resets"]:
         jump = _jump(data, earlier, meter["type"], engine.config)
         if jump is not None:
             data.update(other=earlier[-1], jump=jump)
             return ask(engine, user, item, "jump", card)
-    periods = engine.store.periods(user.account, meter["apartment_id"])
-    current = current_period(engine, user, meter["apartment_id"])
-    if current is None:
-        return ask(engine, user, item, "open_period", card)
-    closings = [r for r in readings if r["closes_period"] is not None]
-    if closings:
-        closing = closings[-1]
-        [closed] = [p for p in periods if p["start"] == closing["closes_period"]]
-        step = _closing_step(closing, closed, day, engine.config)
-        if step is not None:
-            data["other"] = closing
-            return ask(engine, user, item, step, card)
-    parked = close_period.parked(engine, user, meter["apartment_id"])
-    early = engine.config["close_days_before_end"]
-    if parked is None and is_closing_candidate(current, parse_iso(day), early):
-        data["period_end"] = period_end(current).isoformat()
-        return ask(engine, user, item, "propose_close", card)
-    return [*_save(engine, user, item), *close_period.resume(engine, user, parked)]
+    since = _unbilled_since(engine, user, meter, data)
+    if since is not None:
+        data["unbilled_since"] = since
+        return ask(engine, user, item, "suggest_bill", card)
+    return _save(engine, user, item)
+
+
+def _unbilled_since(engine, user, meter, data) -> str | None:
+    """The meter's billing start when the reading would leave it unbilled for the apartment's
+    hint or longer and the apartment is to be asked: it is not vacant and has no bill waiting for
+    this reading. None otherwise, as for a reading that would itself become the billing start."""
+    apartment, _ = place(engine, user, meter["apartment_id"])
+    if apartment["vacant"] or bill.waiting_for(engine, user, apartment["id"]):
+        return None
+    start = billing_start(meter, engine.store.readings(user.account, meter["serial"]))
+    day = data["reading_date"]
+    if start is None or day <= start["date"]:
+        return None
+    due = past_hint(parse_iso(start["date"]), apartment["hint_months"], parse_iso(day))
+    return start["date"] if due else None
 
 
 def _jump(data, earlier, meter_type, config) -> dict | None:
@@ -632,27 +672,31 @@ def _days(reading, day) -> int:
     return (parse_iso(day) - parse_iso(reading["date"])).days
 
 
-def _closing_step(closing, closed, day, config) -> str | None:
-    """The step a reading near the meter's latest closing reading calls for: a back-dated one
-    that would close the same period earlier offers a swap; one shortly after offers a re-close."""
-    early = config["close_days_before_end"]
-    if day < closing["date"] and is_closing_candidate(closed, parse_iso(day), early):
-        return "swap"
-    if closing["date"] < day and within_reclose_window(
-        parse_iso(closing["date"]), parse_iso(day), config["reclose_days"]
-    ):
-        return "propose_reclose"
-    return None
-
-
 def _save(engine, user, item, then=None) -> list[Reply]:
     meter = _meter(engine, user, item["data"])
-    current = current_period(engine, user, meter["apartment_id"])
-    readings = engine.store.readings(user.account, meter["serial"])
-    opens = joining_opens(current, readings)
-    reading = save_reading(engine, user, item, opens=opens)
-    reading = settle_back_dated(engine, user, meter, reading)
+    apartment, _ = place(engine, user, meter["apartment_id"])
+    reading = save_reading(engine, user, item, apartment)
     return _done(engine, user, item, reading, then=then)
+
+
+def _save_late(engine, user, item, meter, readings) -> list[Reply]:
+    """Saves a reading dated into billed time as late, replying with the end of the bill covering
+    its date."""
+    apartment, _ = place(engine, user, meter["apartment_id"])
+    reading = save_reading(engine, user, item, apartment, late=True)
+    bills = engine.store.bills(user.account, meter["apartment_id"])
+    covering = covering_end(meter, readings, bills, reading["date"])
+    _settle(engine, user, item)
+    return [Reply(texts.late_reading(parse_iso(covering))), *bill.resume(engine, user, meter)]
+
+
+def _refuse_late_same_day(engine, user, item, meter, readings, other) -> list[Reply]:
+    """Drops a reading dated into billed time on a day the meter already has a reading: a meter
+    holds one reading a day, and the one it has may be a bill's edge, which no card replaces."""
+    bills = engine.store.bills(user.account, meter["apartment_id"])
+    covering = covering_end(meter, readings, bills, other["date"])
+    text = texts.late_same_day(meter["type"], meter["serial"], other, parse_iso(covering))
+    return drop(engine, user, item, [Reply(text)])
 
 
 def _replace(engine, user, item) -> list[Reply]:
@@ -665,36 +709,14 @@ def _replace(engine, user, item) -> list[Reply]:
         user.account, data["serial"], other["date"], other["seq"], remove=stale, **fields
     )
     replaced = {k: v for k, v in {**other, **fields}.items() if k not in stale}
+    apartment, _ = place(engine, user, _meter(engine, user, data)["apartment_id"])
+    end_vacancy(engine, user, apartment)
     return _done(engine, user, item, replaced)
 
 
-def _reclose(engine, user, item) -> list[Reply]:
-    data = item["data"]
-    other = data["other"]
-    apartment_id = _meter(engine, user, data)["apartment_id"]
-    periods = engine.store.periods(user.account, apartment_id)
-    [closed] = [p for p in periods if p["start"] == other["closes_period"]]
-    engine.store.update_reading(
-        user.account,
-        data["serial"],
-        other["date"],
-        other["seq"],
-        opens_period=None,
-        closes_period=None,
-    )
-    reading = save_reading(
-        engine, user, item, opens=other["opens_period"], closes=other["closes_period"]
-    )
-    period_change.realign(engine, user, apartment_id, other["closes_period"], other["opens_period"])
-    engine.report_due(apartment_id, other["closes_period"], closed["closed_on"])
-    return _done(engine, user, item, reading)
-
-
-def _done(engine, user, item, reading, then=None) -> list[Reply]:
-    """Finishes a saved reading: a two-number display's choice becomes the meter's, the item
-    leaves the queue, and the summary follows. then, a step that writes more, runs once the item
-    has left the queue and before the summary is built, so the summary shows what it wrote; its
-    replies follow the summary."""
+def _settle(engine, user, item) -> dict:
+    """Ends a saved reading's item: a two-number display's choice becomes the meter's and the item
+    leaves the queue. Returns the meter."""
     data = item["data"]
     meter = _meter(engine, user, data)
     if meter["display_choice"] is None and display_choice(data) is not None:
@@ -702,5 +724,13 @@ def _done(engine, user, item, reading, then=None) -> list[Reply]:
             user.account, meter["serial"], display_choice=display_choice(data)
         )
     drop(engine, user, item, [], state="saved")
+    return meter
+
+
+def _done(engine, user, item, reading, then=None) -> list[Reply]:
+    """Finishes a saved reading with its summary. then, a step that writes more, runs once the
+    item has left the queue; its replies follow the summary. A bill waiting for this reading
+    shows again last."""
+    meter = _settle(engine, user, item)
     later = [] if then is None else then()
-    return [summary(engine, user, meter, reading), *later]
+    return [summary(engine, user, meter, reading), *later, *bill.resume(engine, user, meter)]

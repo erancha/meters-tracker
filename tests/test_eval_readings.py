@@ -28,8 +28,6 @@ def _reading(date, value, **failure):
         "value": value,
         "image_key": "acc/images/2.jpg",
         "recorded_by": "acc",
-        "opens_period": None,
-        "closes_period": None,
         "resets": False,
         **failure,
     }

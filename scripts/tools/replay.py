@@ -10,7 +10,8 @@ and card are printed; a card of another kind than the story expects, or a status
 - Api: one turn or chat load as an invocation event, its answer checked for status 200
 - lambda_invoker: invokes the deployed function once per turn, never retried, since a retried
   turn would act twice
-- start_for: the period start the replay types, which puts today in the period's last week
+- opening_date: the date the replay types for the opening reading, the apartment's hint before
+  today, so the closing photo taken today suggests a bill
 - walk: the story, step by step, with the card kind each step expects
 - run: resolve the function, walk the story
 - main: reset when confirmed, then run; exit 1 unconfirmed or on the first unexpected answer, 2
@@ -22,7 +23,7 @@ import base64
 import json
 import mimetypes
 import sys
-from datetime import date, timedelta
+from datetime import date
 from pathlib import Path
 
 import boto3
@@ -105,10 +106,8 @@ def lambda_invoker(function_name: str):
     return invoke
 
 
-def start_for(today: date, months: int) -> date:
-    """A period start whose period of months ends at most a day after today, so the closing
-    photo taken today is offered as the period's close."""
-    return add_months(today + timedelta(days=2), -months)
+def opening_date(today: date, months: int) -> date:
+    return add_months(today, -months)
 
 
 def _show(step, answer, key):
@@ -135,23 +134,22 @@ def _expect(step, answer, kind, key="replies") -> dict | None:
 
 
 def walk(api: Api, open_photo: Path, close_photo: Path, statement_photo, today, months):
-    """statement_photo is a Path, or None to end after the charge."""
+    """statement_photo is a Path, or None to end once the tariffs price the bill."""
     _expect("load the empty account", api.chat(), None, key="messages")
     _expect("send the opening photo", api.photo(open_photo), "property")
-    _expect(f"type {PLACE}", api.text(PLACE), "period")
-    start = start_for(today, months)
-    card = _expect(f"type the start {fmt(start)}", api.text(fmt(start)), "link")
+    card = _expect(f"type {PLACE}", api.text(PLACE), "hint")
+    card = _expect("choose the usual hint", api.choose(card, card["default"]), "link")
+    opening = fmt(opening_date(today, months))
+    card = _expect(f"type the opening date {opening}", api.text(opening), "link")
     # The default saves on either card: a number on a two-number display, else confirm.
     option = card["default"]
     _expect(f"save the link by {option}", api.choose(card, option), None)
     card = _expect("send the closing photo", api.photo(close_photo), "reading")
-    card = _expect("confirm the reading", api.choose(card, "confirm"), "propose_close")
-    _expect("close the period", api.choose(card, "close"), "tariffs_ask")
+    card = _expect("confirm the reading", api.choose(card, "confirm"), "suggest_bill")
+    card = _expect("ask for the bill", api.choose(card, "bill"), "bill")
+    _expect("save the bill", api.choose(card, "confirm"), "tariffs_ask")
     card = _expect(f"type {TYPED_PRICES}", api.text(TYPED_PRICES), "tariffs")
-    answer = api.choose(card, "confirm")
-    _expect("save the tariffs", answer, None)
-    if not any("₪" in reply["text"] for reply in answer["replies"]):
-        raise Unexpected("save the tariffs: no reply names the closed period's charge")
+    _expect("save the tariffs", api.choose(card, "confirm"), None)
     if statement_photo is not None:
         _expect("send the statement photo", api.photo(statement_photo), "tariffs")
         _expect(f"type {CANCEL}", api.text(CANCEL), None)
@@ -161,7 +159,7 @@ def run(stack, address, open_photo, close_photo, statement_photo):
     """Walks the story for an account that reset has just emptied."""
     function_name = app_stack.physical_ids(stack)["ApiFunction"]
     with open(ROOT / "config" / "app.json") as f:
-        months = json.load(f)["default_period_months"]
+        months = json.load(f)["default_hint_months"]
     api = Api(lambda_invoker(function_name), address)
     walk(api, open_photo, close_photo, statement_photo, dates.today(), months)
     print("Replay done: every step answered as the story expects.")

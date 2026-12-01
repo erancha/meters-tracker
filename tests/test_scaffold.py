@@ -10,7 +10,7 @@ TABLES = {
     "properties",
     "apartments",
     "meters",
-    "periods",
+    "bills",
     "readings",
     "tariffs",
     "pending",
@@ -25,15 +25,15 @@ def test_tables_exist(env, ddb):
 def test_app_config_values():
     config = json.loads(Path("config/app.json").read_text())
     assert config == {
-        "default_period_months": 2,
-        "reclose_days": 7,
-        "close_days_before_end": 7,
+        "default_hint_months": 2,
+        "reminder_days_before_month_end": 0,
         "sidebar_min_width_px": 900,
         "file_url_minutes": 10,
         "correction_recent_readings": 12,
-        "correction_dropped_photos": 5,
+        "correction_dropped_photo_days": 7,
         "reading_jump_multiple": 5,
         "reading_jump_ceiling_per_day": {"water": 10, "electricity": 200},
+        "prepaid_defaults": {"electricity": 250, "water": 150},
     }
 
 

@@ -3,22 +3,23 @@ and every reply in the user's message history, then routes the action: a photo s
 photo flow, a choice goes to the pending item it names once it claims that item, and text is
 classified with the first awaiting item's card, when one waits, and a lookup of the account's
 records, so an operation or a request names a saved record exactly. The context also lists every
-waiting card by its seq with its fields, and the user's last dropped photos by their message's at.
-An
-edit's operations go to what each names, in this order and in the same turn: the card the text was
-classified with, a card behind it, a dropped photo, which is read again from its stored copy, and
+waiting card by its seq with its fields, and the user's recently dropped photos by their message's
+at. An edit's operations go to what each names, in this order and in the same turn: the card the
+text was classified with, a card behind it, a dropped photo, which is read again from its stored
+copy, and
 saved records, through a correction. A how-to question, a message fitting several records and a
 request the app lacks are answered alike on any card or none, and the card shows again. Any other
-answer goes to the card, and with nothing awaiting text is a close, vacate, period-change or
-tariffs request; anything else is answered by ask_back, which says what the assistant can do or
-asks a question, and never only that it did not understand. A standby item (a request for tariffs)
-waits without blocking the queue: text with nothing awaiting is classified with its card as
-context, and only the answers it takes go to it.
+answer goes to the card, and with nothing awaiting text is a request (a bill, a bill's cancel or
+update, a vacancy, tariffs, a readings list); a request names its previous one in the context, so
+a follow-up that narrows it repeats it; anything else is answered by ask_back, which says what the
+assistant can do or asks a question, and never only that it did not understand. A standby item (a
+request for tariffs) waits without blocking the queue: text with nothing awaiting is classified with
+its card as context, and only the answers it takes go to it.
 
-A question comes first in the queue, whatever its seq, then a correction, so the card of a change
-to saved records never waits behind an older card, and the answer to a question asked for a change
-never reaches a card behind it. At most one of each waits, since a new one replaces it. A
-correction never marks a report due.
+A question comes first in the queue, whatever its seq, then a place question (which apartment a
+request means), then a correction, so the card of a change to saved records never waits behind an
+older card, and the answer to a question never reaches a card behind it. At most one of each
+waits, since a new one replaces it.
 
 Cards hold copies of saved records, and another person's correction can land while one waits. So
 every answer to a waiting card first refreshes it: when its text changed it is shown again and the
@@ -38,24 +39,25 @@ and the queue clears. "Today" is the injected clock throughout, including the da
 pending seq and message timestamp, so the once-a-day greeting and the reading dates agree on what
 day it is.
 
-Flows mark a period for a report during a turn: a close, a re-close, a tariff that completes a
-closed period's prices, and a late meter's reading that closes a closed period for it. After the
-turn's replies the engine sends each marked report that report.missing finds due, and adds a line
-to the turn per report: sent, held with what the bill lacks, or failed. A report that fails is
-logged and never fails the turn, since the reading is already saved; it is marked on its period,
-shown in the owner's chat too when a delegate triggered it, and sent again on the first chat load
-of a later day, or at once when a message asks for it, after a check that the owner's address is
-a verified SES identity.
+Flows mark a bill for its report during a turn: a saved bill, a tariff that prices a bill's
+last unpriced meter, and a correction that changes a bill, which names the report it replaces.
+After the turn's replies the engine sends each marked report that report.missing finds due, and
+adds a line to the turn per report: sent, held with the prices the bill lacks, or failed. A
+report that fails is logged and never fails the turn, since the bill is already saved; it is
+marked on its bill, shown in the owner's chat too when a delegate triggered it, and sent again on
+the first chat load of a later day, or at once when a message asks for it, after a check that the
+owner's address is a verified SES identity.
 """
 
+import json
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
-from common import account, dates, report, texts
+from common import account, dates, listing, report, texts
 from common.access import OWNER, User
-from common.dates import parse_iso
+from common.billing import span
 from common.fields import InvalidValue, UnknownField
 from common.flows import (
     ASK_BACK_INTENTS,
@@ -76,27 +78,40 @@ from common.flows import (
     ask,
     ask_back,
     asked_field,
+    bill,
     card_reply,
     card_text,
     classify_context,
-    close_period,
     correction,
     delegates,
     drop,
     link_meter,
+    listed_fields,
     message_context,
     meter_photo,
-    on_card,
-    period_change,
     place,
+    place_question,
     question,
-    record_operation,
     tariffs,
 )
 from common.log import get_logger
 from common.model import IntentResult, RecordsQuery
 
 logger = get_logger(__name__)
+
+
+def _classified(intent: IntentResult) -> dict:
+    """What the model made of a typed message, as one log line: its intent, operations and the
+    arguments it set."""
+    # A delegate's address stays out of the logs.
+    fields = intent.model_dump(exclude_none=True, exclude={"address"})
+    return {
+        "event": "classified",
+        "intent": fields.pop("intent"),
+        "operations": fields.pop("operations"),
+        **fields,
+    }
+
 
 __all__ = [
     "Action",
@@ -112,16 +127,24 @@ __all__ = [
 FLOWS = {
     meter_photo.KIND: meter_photo,
     link_meter.KIND: link_meter,
-    close_period.KIND: close_period,
-    period_change.KIND: period_change,
+    bill.KIND: bill,
     tariffs.KIND: tariffs,
     correction.KIND: correction,
     question.KIND: question,
+    place_question.KIND: place_question,
     delegates.KIND: delegates,
 }
 
+# The requests a follow-up may narrow ("only the front apartment"), whose classification the
+# message's row keeps for the next typed message.
+# Marking vacant writes at once, with no card, so no follow-up may repeat it.
+FOLLOWED_INTENTS = ("bill", "cancel_bill", "update_bill", "list_readings")
+# How many of the day's latest messages are read to find the user's message before this one; the
+# app's replies sit between them, so this reaches past a turn's several replies.
+PREVIOUS_LOOKBACK = 20
+
 # The kinds that come first in the queue, in this order, whatever their seq.
-FIRST_KINDS = (question.KIND, correction.KIND)
+FIRST_KINDS = (question.KIND, place_question.KIND, correction.KIND)
 
 
 # The record name of a dropped photo's id in the classifier's context.
@@ -145,7 +168,8 @@ def _held_photos(item) -> list[str]:
     and reopening it as a meter's drops the card."""
     data = item["data"]
     if item["kind"] in READING_KINDS:
-        return [data["image_key"], *data["failed_photos"]]
+        own = [] if data["image_key"] is None else [data["image_key"]]
+        return [*own, *data["failed_photos"]]
     return []
 
 
@@ -189,7 +213,7 @@ class Engine:
         self.lambda_timeout = lambda_timeout
         self.model_name = model_name
         self.clock = clock
-        # Key: (apartment id, period start)
+        # Key: (apartment id, the bill's created stamp)
         # Value: ISO date of the report this one replaces, or None
         self._reports_due = {}
 
@@ -197,8 +221,8 @@ class Engine:
         """The module that runs the item's flow."""
         return FLOWS[item["kind"]]
 
-    def report_due(self, apartment_id, period_start, ignored=None):
-        self._reports_due[(apartment_id, period_start)] = ignored
+    def report_due(self, apartment_id, created, ignored=None):
+        self._reports_due[(apartment_id, created)] = ignored
 
     def stamp(self) -> str:
         """A sortable, unique key for a pending item or a message: the clock's date, the wall
@@ -234,7 +258,7 @@ class Engine:
             )
             return self._result(user, before, replies, image_key)
         message = self._append(user, "user", action.text)
-        replies = self._handle(user, message, lambda: self._text(user, action))
+        replies = self._handle(user, message, lambda: self._text(user, action, message))
         return self._result(user, before, replies)
 
     def _result(self, user, before, replies: list[Reply], image_key=None) -> TurnResult:
@@ -293,69 +317,64 @@ class Engine:
             replies.extend(renewed)
 
     def _send_reports(self, user) -> list[Reply]:
-        """Sends the report of each marked period that is due; a line per report for the turn."""
+        """Sends the report of each marked bill that is due; a line per report for the turn."""
         due, self._reports_due = self._reports_due, {}
         return [
-            self._send_report(user, apartment_id, period_start, ignored)
-            for (apartment_id, period_start), ignored in due.items()
+            self._send_report(user, apartment_id, created, ignored)
+            for (apartment_id, created), ignored in due.items()
         ]
 
-    def _send_report(self, user, apartment_id, period_start, ignored) -> Reply:
-        """Sends one period's report to the account's owner, or says what it still lacks. Any
-        failure is the report's alone: the turn goes on, and the period keeps the mark that a
+    def _send_report(self, user, apartment_id, created, ignored) -> Reply:
+        """Sends one bill's report to the account's owner, or says which prices it still lacks.
+        Any failure is the report's alone: the turn goes on, and the bill keeps the mark that a
         later chat load sends it again by, until a send succeeds."""
         apartment, prop = place(self, user, apartment_id)
-        names = prop["name"], apartment["name"]
-        start = parse_iso(period_start)
+        [due] = [b for b in self.store.bills(user.account, apartment_id) if b["created"] == created]
+        names = (prop["name"], apartment["name"], *span(due))
         try:
-            periods = self.store.periods(user.account, apartment_id)
-            [period] = [p for p in periods if p["start"] == period_start]
-            gaps = report.missing(self, user, apartment_id, period)
+            gaps = report.missing(due)
             if gaps:
                 logger.info(
-                    "period report held apartment=%s period=%s missing=%s",
-                    apartment_id,
-                    period_start,
-                    gaps,
+                    "bill report held apartment=%s bill=%s missing=%s", apartment_id, created, gaps
                 )
-                worded = [texts.report_gap(gap, named) for gap, named in gaps]
-                return Reply(texts.report_held(*names, start, worded))
-            built = report.build(self, user, apartment_id, period, ignored)
+                return Reply(texts.report_held(*names, [texts.report_gap(t) for t in gaps]))
+            built = report.build(self, user, apartment_id, due, ignored)
             report.send(built, self.mailer, user.account)
         except Exception:
             logger.exception(
-                "sending a period report failed apartment=%s period=%s",
-                apartment_id,
-                period_start,
+                "sending a bill report failed apartment=%s bill=%s", apartment_id, created
             )
-            self.store.update_period(
-                user.account, apartment_id, period_start, report_failed=True, report_ignored=ignored
+            self.store.update_bill(
+                user.account, apartment_id, created, report_failed=True, report_ignored=ignored
             )
-            failed = texts.report_failed(*names, start, user.account)
+            failed = texts.report_failed(*names, user.account)
             if user.role != OWNER:
                 owner = User(email=user.account, account=user.account, role=OWNER)
                 self._append(owner, "assistant", failed)
             return Reply(failed)
-        if "report_failed" in period:
-            self.store.update_period(
-                user.account, apartment_id, period_start, remove=("report_failed", "report_ignored")
-            )
-        return Reply(texts.report_sent(*names, start, user.account))
+        self.store.update_bill(
+            user.account,
+            apartment_id,
+            created,
+            remove=("report_failed", "report_ignored"),
+            report_sent_at=self.stamp(),
+        )
+        return Reply(texts.report_sent(*names, user.account))
 
     def _failed_reports(self, user) -> list[tuple[str, dict]]:
-        """Every (apartment id, period) a failed send marked."""
+        """Every (apartment id, bill) a failed send marked."""
         return [
-            (apartment["id"], p)
+            (apartment["id"], b)
             for apartment in self.store.apartments(user.account)
-            for p in self.store.periods(user.account, apartment["id"])
-            if "report_failed" in p
+            for b in self.store.bills(user.account, apartment["id"])
+            if "report_failed" in b
         ]
 
     def _resend_failed_reports(self, user) -> list[Reply]:
-        """Sends again every report a failure marked on its period."""
+        """Sends again every report a failure marked on its bill."""
         return [
-            self._send_report(user, apartment_id, p["start"], p["report_ignored"])
-            for apartment_id, p in self._failed_reports(user)
+            self._send_report(user, apartment_id, b["created"], b["report_ignored"])
+            for apartment_id, b in self._failed_reports(user)
         ]
 
     def _resend_on_request(self, user) -> list[Reply]:
@@ -386,7 +405,7 @@ class Engine:
         message = self.store.message(user.email, at)
         if message["image_key"] is None:
             return self._handle(
-                user, message, lambda: self._text(user, Action(text=message["text"]))
+                user, message, lambda: self._text(user, Action(text=message["text"]), message)
             )
         return self._handle(user, message, lambda: self._photo_again(user, message))
 
@@ -499,9 +518,13 @@ class Engine:
         ]
 
     def _listed(self, user, state) -> Listed:
+        """The waiting cards, and the dropped photos sent in the last correction_dropped_photo_days
+        days, today included: an older photo is rarely the one a message means."""
         cards = [*self._awaiting(user), *self._with_status(user, STANDBY)]
+        days = self.config["correction_dropped_photo_days"]
+        since = (self.clock() - timedelta(days=days - 1)).isoformat()
         photos = sorted(self._reopenable(user, state), key=lambda m: m["at"])
-        recent = photos[-self.config["correction_dropped_photos"] :]
+        recent = [m for m in photos if m["at"][:10] >= since]
         return Listed({i["seq"]: i for i in cards}, {m["at"]: m for m in recent})
 
     def records(self, user) -> tuple[str, Listed, Callable[[RecordsQuery], str]]:
@@ -511,7 +534,10 @@ class Engine:
         state = account.load(self.store, user.account, user.role)
         listed = self._listed(user, state)
         block = account.listed_context(
-            {seq: self.flow(item).form(item) for seq, item in listed.cards.items()},
+            {
+                seq: listed_fields(self.flow(item).card(item), self.flow(item).form(item))
+                for seq, item in listed.cards.items()
+            },
             {at: message["reading"] for at, message in listed.photos.items()},
         )
         return block, listed, self.finder(state)
@@ -521,7 +547,21 @@ class Engine:
         limit = self.config["correction_recent_readings"]
         return lambda query: account.lookup(state, query, limit)
 
-    def _text(self, user, action: Action) -> list[Reply]:
+    def _previous_request(self, user, message) -> str | None:
+        """The context line of the user's typed message just before message, the same day, when
+        it was a request whose classification its row keeps; None otherwise."""
+        today = message["at"][: len("YYYY-MM-DD")]
+        earlier = [
+            m
+            for m in self.store.messages(user.email, today, limit=PREVIOUS_LOOKBACK)
+            if m["role"] == "user" and m["at"] < message["at"]
+        ]
+        if not earlier or "classified" not in earlier[-1]:
+            return None
+        previous = earlier[-1]
+        return texts.previous_request(previous["text"], IntentResult(**previous["classified"]))
+
+    def _text(self, user, action: Action, message) -> list[Reply]:
         records, listed, find = self.records(user)
         awaiting = self._awaiting(user)
         if awaiting:
@@ -535,19 +575,19 @@ class Engine:
             )
         standby = self._with_status(user, STANDBY)
         if not standby:
-            return self._dispatch(
-                user,
-                self._classify(action, records, find),
-                lambda intent: self._request(user, intent),
-                listed,
-            )
+            previous = self._previous_request(user, message)
+            intent = self._classify(action, records, find, previous=previous)
+            if intent.intent in FOLLOWED_INTENTS:
+                classified = intent.model_dump(exclude_none=True, exclude={"operations"})
+                self.store.set_message_classified(user.email, message["at"], classified)
+            return self._dispatch(user, intent, lambda i: self.request(user, i), listed)
         item = standby[0]
         flow = self.flow(item)
 
         def answer(intent):
             """A standby card's text has nothing copied, so only a gone item stops the answer."""
             if intent.intent not in flow.STANDBY_ANSWERS:
-                return self._request(user, intent)
+                return self.request(user, intent)
             gone = self._refresh(user, item)
             return flow.answer_standby(self, user, item, intent) if gone is None else gone
 
@@ -555,15 +595,17 @@ class Engine:
             user, self._classify(action, records, find, item), answer, listed, item
         )
 
-    def _classify(self, action: Action, records: str, find, item=None):
+    def _classify(self, action: Action, records: str, find, item=None, previous=None):
         """What the model makes of typed text, given the waiting cards and photos, the lookup of
-        saved records, and item's card when there is one."""
+        saved records, item's card when there is one, and the previous request's line."""
         card_context = None
         if item is not None:
             flow = self.flow(item)
             card_context = classify_context(flow.card(item), flow.form(item), asked_field(item))
-        context = message_context(records, card_context)
-        return self.model.classify(action.text, context, self.clock(), find)
+        context = message_context(records, card_context, previous)
+        intent = self.model.classify(action.text, context, self.clock(), find)
+        logger.info(json.dumps(_classified(intent), ensure_ascii=False))
+        return intent
 
     def _dispatch(self, user, intent, answer, listed: Listed, item=None) -> list[Reply]:
         """Sends an edit's operations to what each names, and the rest of the intent to answer,
@@ -601,11 +643,7 @@ class Engine:
             else:
                 on_records.append(operation)
                 continue
-            form = {} if shown is None else self.flow(shown).form(shown)
-            operation = record_operation(operation, form)
-            if not on_card(operation):
-                on_records.append(operation)
-            elif shown is None or shown["seq"] == item["seq"]:
+            if shown is None or shown["seq"] == item["seq"]:
                 on_item.append(operation)
             else:
                 behind.setdefault(shown["seq"], []).append(operation)
@@ -641,11 +679,17 @@ class Engine:
         item["version"] += 1
         return item, labels[choice.option]
 
-    def _request(self, user, intent) -> list[Reply]:
-        if intent.intent in ("close_period", "vacate"):
-            return close_period.request(self, user, intent)
-        if intent.intent == "change_period":
-            return period_change.change(self, user, intent)
+    def request(self, user, intent) -> list[Reply]:
+        if intent.intent == "bill":
+            return bill.request(self, user, intent)
+        if intent.intent == "cancel_bill":
+            return bill.cancel(self, user, intent)
+        if intent.intent == "update_bill":
+            return bill.update(self, user, intent)
+        if intent.intent == "list_readings":
+            return listing.request(self, user, intent)
+        if intent.intent == "vacant":
+            return bill.mark_vacant(self, user, intent)
         if intent.intent == "set_tariffs":
             return tariffs.request(self, user, intent)
         if intent.intent in ("add_delegate", "list_delegates", "remove_delegate"):
@@ -658,7 +702,7 @@ class Engine:
         intent = IntentResult(intent="edit", operations=operations)
         state = account.load(self.store, user.account, user.role)
         listed = self._listed(user, state)
-        return self._dispatch(user, intent, lambda i: self._request(user, i), listed)
+        return self._dispatch(user, intent, lambda i: self.request(user, i), listed)
 
     def _awaiting(self, user) -> list[dict]:
         return _questions_and_corrections_first(self._with_status(user, AWAITING))
@@ -685,7 +729,7 @@ class Engine:
     def load(self, user, day=None) -> tuple[list[dict], Snapshot]:
         """The messages of day, today when None, with the snapshot, its card rebuilt first. An
         address with no message at all gets the welcome, and the first load of today the greeting
-        when a close is due."""
+        when a meter has gone unbilled past its apartment's hint."""
         today = self.clock().isoformat()
         day = today if day is None else day
         self._renew_shown(user)
@@ -693,9 +737,10 @@ class Engine:
         if not self.store.has_messages(user.email):
             messages.append(self.greet(user))
         elif day == today and not messages:
-            due = close_period.due_for_close(self, user)
+            due = bill.due_for_bill(self, user)
             if due:
-                messages.append(self._append(user, "assistant", texts.greeting(due)))
+                greeting = texts.greeting(due, self.clock())
+                messages.append(self._append(user, "assistant", greeting))
             for reply in self._resend_failed_reports(user):
                 messages.append(self._append(user, "assistant", reply.text))
         return messages, self.snapshot(user)

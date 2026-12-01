@@ -20,6 +20,8 @@ from common import texts
 from common.dates import parse_iso
 
 METER_TYPES = ("water", "electricity")
+# The apartment field holding the monthly prepaid amount of each meter type.
+PREPAID_FIELDS = {"electricity": "prepaid_electricity", "water": "prepaid_water"}
 # Which of the two numbers on a meter's display is its reading.
 DISPLAY_POSITIONS = ("top", "bottom")
 # How a photo is read: as a previous statement, or as a meter.
@@ -35,7 +37,6 @@ TARGET_PARTS = {
     "apartment": (1,),
     "meter": (1,),
     "reading": (2,),
-    "period": (2,),
     "tariff": (1,),
     "photo": (1,),
     "delegate": (1,),
@@ -83,7 +84,7 @@ class Field:
 @dataclass(frozen=True)
 class Target:
     """record is the target's first part; id is everything after it ("" for a bare card);
-    parts is id split on "|" (a reading's serial and date#seq, a period's apartment and start)."""
+    parts is id split on "|" (a reading's serial and its date#seq)."""
 
     record: str
     id: str
@@ -98,8 +99,9 @@ _SPEC = {
     ("card", "meter_type"): ("meter_type", False, "meter_type"),
     ("card", "property"): ("ref", False, "property"),
     ("card", "apartment"): ("ref", False, "apartment"),
-    ("card", "period_start"): ("future_date", False, "period_start"),
-    ("card", "months"): ("months", False, "months"),
+    ("card", "hint_months"): ("months", False, "hint_months"),
+    ("card", "prepaid_electricity"): ("prepaid", False, "prepaid_electricity"),
+    ("card", "prepaid_water"): ("prepaid", False, "prepaid_water"),
     ("card", "electricity_price"): ("price", False, "electricity_price"),
     ("card", "water_price"): ("price", False, "water_price"),
     ("card", "effective_date"): ("future_date", False, "effective_date"),
@@ -116,12 +118,9 @@ _SPEC = {
     ("property", "name"): ("name", False, "property_name"),
     ("apartment", "name"): ("name", False, "apartment_name"),
     ("apartment", "property"): ("ref", False, "property"),
-    ("apartment", "months"): ("months", False, "months"),
-    ("period", "start"): ("future_date", True, "period_start"),
-    ("period", "months"): ("months", False, "months"),
-    ("period", "closed_on"): ("optional_date", False, "closed_on"),
-    ("period", "closing"): ("ref", False, "closing"),
-    ("period", "vacant"): ("flag", False, "vacant"),
+    ("apartment", "hint_months"): ("months", False, "hint_months"),
+    ("apartment", "prepaid_electricity"): ("prepaid", False, "prepaid_electricity"),
+    ("apartment", "prepaid_water"): ("prepaid", False, "prepaid_water"),
     ("tariff", "electricity_price"): ("price", False, "electricity_price"),
     ("tariff", "water_price"): ("price", False, "water_price"),
     ("tariff", "effective_date"): ("future_date", True, "effective_date"),
@@ -158,6 +157,12 @@ def _whole(raw: str) -> int:
     if not re.fullmatch(r"[0-9]+", text):
         raise ValueError(raw)
     return int(text)
+
+
+def _prepaid(raw: str) -> int | None:
+    """Whole shekels a month; 0 is no prepaid amount."""
+    shekels = _whole(raw)
+    return None if shekels == 0 else shekels
 
 
 def _non_blank(raw: str) -> str:
@@ -234,6 +239,7 @@ _PARSERS = {
     "date": _date,
     "future_date": lambda raw, today: _future_date(raw),
     "months": lambda raw, today: _months(raw),
+    "prepaid": lambda raw, today: _prepaid(raw),
     "name": lambda raw, today: _non_blank(raw),
     "price": lambda raw, today: _price(raw),
     "meter_type": lambda raw, today: _member(raw, METER_TYPES),

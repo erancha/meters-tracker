@@ -116,9 +116,11 @@ class IntentResult(BaseModel):
         "confirm",
         "reject",
         "choose_option",
-        "close_period",
-        "vacate",
-        "change_period",
+        "vacant",
+        "bill",
+        "cancel_bill",
+        "update_bill",
+        "list_readings",
         "set_tariffs",
         "resend_reports",
         "add_delegate",
@@ -131,13 +133,19 @@ class IntentResult(BaseModel):
         "not_offered",
         "unknown",
     ]
-    date: str | None = None
     name: str | None = None
-    months: int | None = None
     electricity_price: float | None = None
     water_price: float | None = None
     # The e-mail address an add_delegate or remove_delegate request names
     address: str | None = None
+    # A bill request's meter types, None for every type, and its span: the start and end dates
+    # it names; relative_span true for a span back from today, null otherwise, with months_back
+    # the months it names, None when it names no number
+    meter_types: list[Literal["water", "electricity"]] | None = None
+    start_date: str | None = None
+    end_date: str | None = None
+    relative_span: bool | None = None
+    months_back: int | None = None
     operations: list[Operation] = Field(default_factory=list)
 
 

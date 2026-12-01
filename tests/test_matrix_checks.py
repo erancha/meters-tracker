@@ -1,45 +1,53 @@
-"""The correction matrix's billing check, on hand-made states: a stretch between two consecutive
-readings of a meter is reported when no period bills it, unless a vacate lies between them, and
-when more than one period does."""
+"""The correction matrix's billing checks, on hand-made states: a stretch between two consecutive
+counted readings of a meter is reported when more than one bill line covers it, and a meter's
+bills must chain, name its readings with their units, and end where its billed_to says."""
 
-from test_correction_matrix import STATES, unbilled_stretches
-
-from common.dates import next_day
+from test_correction_matrix import STATES, invariant_faults, unbilled_stretches
 
 
-def _vacant():
-    """May-June closed on 2026-06-30 and vacated, W and E read on 05-01, 05-20 and 06-30."""
-    return STATES["vacant"].build(0)
+def _billed():
+    """W and E billed from 05-01 to 06-30, W reset inside the bill, then both read on 07-20 and
+    08-10."""
+    return STATES["billed"].build(0)
 
 
-def _row(state, serial, day):
-    return next(r for r in state.readings[serial] if r["date"] == day)
+def _water_line(state):
+    [bill] = state.bills["a1"]
+    return bill["meters"][0]
 
 
-def test_a_vacated_state_bills_every_stretch():
-    assert unbilled_stretches(_vacant()) == []
+def test_a_billed_state_holds_every_invariant():
+    assert invariant_faults(_billed()) == []
 
 
-def test_a_stretch_lost_before_a_vacate_is_reported():
-    state = _vacant()
-    _row(state, "W", "2026-06-30")["closes_period"] = None
-    _row(state, "W", "2026-05-20")["closes_period"] = "2026-05-01"
-    assert unbilled_stretches(state) == ["W 2026-05-20->2026-06-30 billed 0x"]
+def test_a_stretch_two_bills_cover_is_reported():
+    state = _billed()
+    [bill] = state.bills["a1"]
+    again = {**bill, "created": "2026-07-02T09:00:00.000000_0003", "meters": [_water_line(state)]}
+    state.bills["a1"].append(again)
+    assert unbilled_stretches(state) == [
+        "W 2026-05-01->2026-05-20 billed 2x",
+        "W 2026-05-20->2026-06-30 billed 2x",
+    ]
 
 
-def test_a_stretch_across_the_vacate_bills_to_nobody():
-    state = _vacant()
-    later = {**_row(state, "W", "2026-06-30"), "date": "2026-09-05", "seq": "2026-09-05T08:00:00"}
-    later.update(value=99, closes_period=None, opens_period="2026-09-05")
-    state.readings["W"].append(later)
-    period = {**state.periods["a1"][0], "start": "2026-09-05", "closed_on": None}
-    state.periods["a1"].append(period)
-    assert next_day("2026-06-30") != period["start"]
-    assert unbilled_stretches(state) == []
+def test_a_line_whose_units_its_stretch_does_not_have_is_reported():
+    state = _billed()
+    _water_line(state)["units"] = 29
+    assert invariant_faults(state) == ["W: line 2026-05-01#2026-05-01T08:00:00 has 29, not 30"]
 
 
-def test_a_stretch_billed_in_two_periods_is_reported():
-    state = STATES["closed_next"].build(0)
-    _row(state, "W", "2026-07-20")["closes_period"] = "2026-05-01"
-    _row(state, "W", "2026-06-30")["closes_period"] = None
-    assert "W 2026-06-30->2026-07-20 billed 2x" in unbilled_stretches(state)
+def test_a_line_with_negative_units_is_reported():
+    """Without its reset, W runs back from 10 to 5 across the bill, which counts -5 units."""
+    state = _billed()
+    state.readings["W"][1]["resets"] = False
+    state.readings["W"][2]["value"] = 5
+    _water_line(state)["units"] = -5
+    assert invariant_faults(state) == ["W: line 2026-05-01#2026-05-01T08:00:00 has -5 units"]
+
+
+def test_a_billed_to_short_of_the_last_bill_is_reported():
+    state = _billed()
+    state.meters[0]["billed_to"] = None
+    end = "2026-06-30#2026-06-30T08:00:00"
+    assert invariant_faults(state) == [f"W: billed_to None, its last bill ends {end}"]

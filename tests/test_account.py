@@ -14,8 +14,6 @@ from common.account import (
     listed_context,
     load,
     lookup,
-    move_period,
-    realign,
     record_lines,
     records,
 )
@@ -26,8 +24,6 @@ ACCOUNT = "acc1"
 READING_FIELDS = {
     "image_key": "k",
     "recorded_by": "u",
-    "opens_period": None,
-    "closes_period": None,
     "resets": False,
 }
 
@@ -40,11 +36,36 @@ def _meter(serial, apartment_id="ap1"):
         "display_choice": 1,
         "label_hint": None,
         "retired_at": None,
+        "billed_to": None,
     }
 
 
-def _period(start):
-    return {"start": start, "months": 2, "closed_on": None, "last_reminded_on": None}
+def _apartment(apartment_id, property_id, name):
+    return {
+        "id": apartment_id,
+        "property_id": property_id,
+        "name": name,
+        "hint_months": 2,
+        "prepaid_electricity": 250,
+        "prepaid_water": None,
+        "vacant": False,
+        "bill_declined_on": None,
+    }
+
+
+def _bill(created):
+    """A bill of M1 from its first reading to its second."""
+    line = {
+        "serial": "M1",
+        "type": "water",
+        "start": "2026-01-05#s1",
+        "end": "2026-02-05#s2",
+        "units": 9.5,
+        "price": 9.5,
+        "amount": 90.25,
+        "tariff_changed": False,
+    }
+    return {"created": created, "meters": [line], "total": 90.25, "report_sent_at": None}
 
 
 def _reading(day, seq, value):
@@ -53,9 +74,10 @@ def _reading(day, seq, value):
 
 def _seed(store):
     prop = store.put_property(ACCOUNT, "Main street")
-    apartment = store.put_apartment(ACCOUNT, prop["id"], "Flat 3", "2026-01-01", 2)
+    apartment = store.put_apartment(
+        ACCOUNT, prop["id"], "Flat 3", 3, {"electricity": None, "water": None}
+    )
     store.put_meter(ACCOUNT, _meter("M1", apartment["id"]))
-    store.put_period(ACCOUNT, apartment["id"], _period("2026-01-01"))
     store.put_reading(ACCOUNT, "M1", _reading("2026-01-05", "s1", 10.5))
     store.put_reading(ACCOUNT, "M1", _reading("2026-02-05", "s2", 20))
     store.put_tariff(
@@ -69,7 +91,6 @@ def test_load_reads_every_apartment_and_meter(store):
     loaded = load(store, ACCOUNT, OWNER)
     assert [a["id"] for a in loaded.apartments] == [apartment["id"]]
     assert [m["serial"] for m in loaded.meters] == ["M1"]
-    assert [p["start"] for p in loaded.periods[apartment["id"]]] == ["2026-01-01"]
     assert [r["seq"] for r in loaded.readings["M1"]] == ["s1", "s2"]
     assert len(loaded.properties) == 1 and len(loaded.tariffs) == 1
 
@@ -122,11 +143,11 @@ def test_apply_writes_every_table_in_one_call(store):
     apartment = _seed(store)
     before = load(store, ACCOUNT, OWNER)
     after = before.copy()
-    after.periods[apartment["id"]] = [_period("2026-03-01")]
+    after.bills[apartment["id"]].append(_bill("2026-03-01T10:00:00"))
     after.tariffs[0]["water_per_m3"] = 10.25
     store.apply(ACCOUNT, diff(before, after))
     changed = load(store, ACCOUNT, OWNER)
-    assert [p["start"] for p in changed.periods[apartment["id"]]] == ["2026-03-01"]
+    assert [b["created"] for b in changed.bills[apartment["id"]]] == ["2026-03-01T10:00:00"]
     assert changed.tariffs[0]["water_per_m3"] == 10.25
     assert changed.readings == before.readings
 
@@ -173,15 +194,12 @@ def _block_account(readings) -> Account:
     return Account(
         delegates=[],
         properties=[{"id": "p1", "name": "Main street"}],
-        apartments=[{"id": "a1", "property_id": "p1", "name": "Flat 3", "period_months": 2}],
+        apartments=[_apartment("a1", "p1", "Flat 3")],
         meters=[
             {**_meter("M1", "a1"), "type": "electricity", "display_choice": 1},
             {**_meter("M2", "a1"), "display_choice": None, "retired_at": "2026-02-01"},
         ],
         readings={"M1": readings, "M2": []},
-        periods={
-            "a1": [{**_period("2026-01-01"), "closed_on": "2026-03-01"}, _period("2026-03-02")]
-        },
         tariffs=[
             {
                 "effective_date": "2026-01-01",
@@ -190,6 +208,7 @@ def _block_account(readings) -> Account:
                 "source_image_key": None,
             }
         ],
+        bills={},
     )
 
 
@@ -200,29 +219,23 @@ def test_records_are_keyed_by_the_id_each_target_names():
     assert set(records(account, "apartment")) == {"a1"}
     assert set(records(account, "meter")) == {"M1", "M2"}
     assert records(account, "reading") == {"M1|2026-01-05#s1": readings[0]}
-    assert set(records(account, "period")) == {"a1|2026-01-01", "a1|2026-03-02"}
     assert set(records(account, "tariff")) == {"2026-01-01"}
 
 
 def test_record_lines_list_every_record_with_its_id():
-    closing = {**_reading("2026-03-01", "s2", 20), "closes_period": "2026-01-01"}
-    opening = {**_reading("2026-01-05", "s1", 10), "opens_period": "2026-01-01", "resets": True}
+    later = _reading("2026-03-01", "s2", 20)
+    first = {**_reading("2026-01-05", "s1", 10), "resets": True}
     empty = texts.EMPTY_VALUE
-    assert record_lines(_block_account([opening, closing]), 12) == [
+    assert record_lines(_block_account([first, later]), 12) == [
         "property|p1: name=Main street",
-        "apartment|a1: name=Flat 3; property=Main street; months=2",
+        (
+            "apartment|a1: name=Flat 3; property=Main street; hint_months=2; "
+            f"prepaid_electricity=250; prepaid_water={empty}"
+        ),
         f"meter|M1: type=electricity; apartment=Flat 3; display=bottom; retired_at={empty}",
-        (
-            "reading|M1|2026-01-05#s1: value=10; date=2026-01-05; resets=true; "
-            f"opens_period=2026-01-01; closes_period={empty}"
-        ),
-        (
-            "reading|M1|2026-03-01#s2: value=20; date=2026-03-01; resets=false; "
-            f"opens_period={empty}; closes_period=2026-01-01; latest=true"
-        ),
+        "reading|M1|2026-01-05#s1: value=10; date=2026-01-05; resets=true",
+        "reading|M1|2026-03-01#s2: value=20; date=2026-03-01; resets=false; latest=true",
         f"meter|M2: type=water; apartment=Flat 3; display={empty}; retired_at=2026-02-01",
-        "period|a1|2026-01-01: apartment=Flat 3; months=2; closed_on=2026-03-01",
-        f"period|a1|2026-03-02: apartment=Flat 3; months=2; closed_on={empty}",
         f"tariff|2026-01-01: electricity_price=0.6; water_price={empty}",
     ]
 
@@ -280,61 +293,8 @@ def test_listed_context_lists_waiting_cards_and_dropped_photos():
 
 
 def test_an_empty_account_has_no_lines():
-    assert record_lines(Account([], [], [], {}, {}, [], []), 12) == []
+    assert record_lines(Account([], [], [], {}, [], [], {}), 12) == []
     assert listed_context({}, {}) == ""
-
-
-def _closed_and_next() -> Account:
-    """Two meters of one apartment whose closing readings also open the next period."""
-    shared = {**READING_FIELDS, "opens_period": "2026-07-01", "closes_period": "2026-05-01"}
-    meter_a = [{"date": "2026-06-20", "seq": "1", "value": 5, **shared}]
-    meter_b = [{"date": "2026-06-30", "seq": "2", "value": 9, **shared}]
-    periods = [
-        {"start": "2026-05-01", "months": 2, "closed_on": "2026-06-30", "last_reminded_on": None},
-        {"start": "2026-07-01", "months": 2, "closed_on": None, "last_reminded_on": None},
-    ]
-    return Account(
-        delegates=[],
-        properties=[],
-        apartments=[],
-        meters=[_meter("A"), _meter("B")],
-        readings={"A": meter_a, "B": meter_b},
-        periods={"ap1": periods},
-        tariffs=[],
-    )
-
-
-def test_realign_sets_closed_on_and_moves_the_next_period_with_its_flags():
-    state = _closed_and_next()
-    state.readings["B"][0]["date"] = "2026-06-25"
-    realign(state, "ap1", "2026-05-01", "2026-07-01")
-    closed, following = state.periods["ap1"]
-    assert (closed["closed_on"], following["start"]) == ("2026-06-25", "2026-06-26")
-    assert [state.readings[s][0]["opens_period"] for s in "AB"] == ["2026-06-26"] * 2
-
-
-def test_realign_with_no_next_period_sets_only_closed_on():
-    state = _closed_and_next()
-    state.readings["B"][0]["date"] = "2026-06-25"
-    realign(state, "ap1", "2026-05-01", None)
-    assert [p["start"] for p in state.periods["ap1"]] == ["2026-05-01", "2026-07-01"]
-    assert state.periods["ap1"][0]["closed_on"] == "2026-06-25"
-
-
-def test_realign_leaves_a_next_period_already_starting_the_day_after():
-    state = _closed_and_next()
-    realign(state, "ap1", "2026-05-01", "2026-07-01")
-    assert state == _closed_and_next()
-
-
-def test_move_period_points_both_flags_at_the_new_start_and_keeps_the_order():
-    state = _closed_and_next()
-    state.periods["ap1"][1]["start"] = "2026-04-01"
-    state.periods["ap1"].sort(key=lambda p: p["start"])
-    closed = state.periods["ap1"][1]
-    move_period(state, "ap1", closed, "2026-03-01")
-    assert state.periods["ap1"][0] is closed
-    assert [state.readings[s][0]["closes_period"] for s in "AB"] == ["2026-03-01"] * 2
 
 
 def test_load_holds_the_account_delegates(store):
@@ -371,9 +331,9 @@ def _lookup_account(apartments=None) -> Account:
     """Two properties; the first holds כניסה מזרח, with a water and an electricity meter of 15
     readings each, and חדר 2; the second holds דירה 7. One tariff and one delegate."""
     apartments = apartments or [
-        {"id": "a1", "property_id": "p1", "name": "כניסה מזרח", "period_months": 2},
-        {"id": "a2", "property_id": "p1", "name": "חדר 2", "period_months": 2},
-        {"id": "a3", "property_id": "p2", "name": "דירה 7", "period_months": 2},
+        _apartment("a1", "p1", "כניסה מזרח"),
+        _apartment("a2", "p1", "חדר 2"),
+        _apartment("a3", "p2", "דירה 7"),
     ]
     series = {
         serial: [_reading(f"2026-01-{day:02d}", f"{serial}{day:02d}", day) for day in range(1, 16)]
@@ -384,7 +344,6 @@ def _lookup_account(apartments=None) -> Account:
         apartments=apartments,
         meters=[_meter("W1", "a1"), {**_meter("E1", "a1"), "type": "electricity"}],
         readings=series,
-        periods={"a1": [_period("2026-01-01")], "a2": [_period("2026-01-01")]},
         tariffs=[
             {
                 "effective_date": "2026-01-01",
@@ -394,6 +353,7 @@ def _lookup_account(apartments=None) -> Account:
             }
         ],
         delegates=[{"email": "helper@x.com"}],
+        bills={},
     )
 
 
@@ -414,11 +374,11 @@ def _ids(block: str) -> list[str]:
     return [line.partition(": ")[0] for line in block.splitlines()]
 
 
-def test_lookup_by_apartment_lists_its_property_meters_readings_and_periods():
+def test_lookup_by_apartment_lists_its_property_meters_and_readings():
     ids = _ids(lookup(_lookup_account(), _query(apartment="כניסה מזרח"), 12))
     assert ids[:3] == ["property|p1", "apartment|a1", "meter|W1"]
     assert "apartment|a2" not in ids and "apartment|a3" not in ids
-    assert "meter|E1" in ids and "period|a1|2026-01-01" in ids
+    assert "meter|E1" in ids
     for serial in ("W1", "E1"):
         readings = [i for i in ids if i.startswith(f"reading|{serial}|")]
         assert len(readings) == 12 and readings[-1] == f"reading|{serial}|2026-01-15#{serial}15"
@@ -474,10 +434,7 @@ def test_lookup_lists_tariffs_and_delegates_only_when_asked():
 
 
 def test_a_lookup_on_a_hundred_apartments_holds_only_the_named_one():
-    many = [
-        {"id": f"a{n}", "property_id": "p1", "name": f"דירה {n}", "period_months": 2}
-        for n in range(1, 101)
-    ]
+    many = [_apartment(f"a{n}", "p1", f"דירה {n}") for n in range(1, 101)]
     ids = _ids(lookup(_lookup_account(many), _query(apartment="דירה 42"), 12))
     assert [i for i in ids if i.startswith("apartment|")] == ["apartment|a42"]
 
@@ -486,8 +443,8 @@ def _named(name, property_name="לאונר 18", empty_property=False) -> Account
     properties = [{"id": "p1", "name": property_name}]
     if empty_property:
         properties.append({"id": "p2", "name": "בית ריק"})
-    apartment = {"id": "a1", "property_id": "p1", "name": name, "period_months": 2}
-    return Account(properties, [apartment], [_meter("M1", "a1")], {"M1": []}, {}, [], [])
+    apartment = _apartment("a1", "p1", name)
+    return Account(properties, [apartment], [_meter("M1", "a1")], {"M1": []}, [], [], {"a1": []})
 
 
 @pytest.mark.parametrize(
@@ -518,3 +475,17 @@ def test_a_property_with_no_apartments_is_found_and_listed():
 def test_a_blank_apartment_lists_as_no_apartment_does():
     state = _lookup_account()
     assert lookup(state, _query(apartment="  "), 12) == lookup(state, _query(), 12)
+
+
+def test_account_load_and_diff_carry_bills(store):
+    apartment = _seed(store)
+    before = load(store, ACCOUNT, OWNER)
+    assert before.bills == {apartment["id"]: []}
+    bill = {"created": "c1", "meters": [], "total": 0, "report_sent_at": None}
+    after = before.copy()
+    after.bills[apartment["id"]] = [bill]
+    writes = diff(before, after)
+    assert writes.puts == {"bills": [(apartment["id"], bill)]}
+    store.apply(ACCOUNT, writes)
+    assert load(store, ACCOUNT, OWNER).bills == {apartment["id"]: [bill]}
+    assert diff(after, before).deletes == {"bills": [(apartment["id"], bill)]}

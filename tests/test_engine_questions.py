@@ -27,12 +27,12 @@ def _target(day) -> str:
 
 
 def _seeded(kit):
-    apartment = kit.apartment(start=OPENED)
+    apartment = kit.apartment()
     kit.meter(
         apartment,
         SERIAL,
         "water",
-        [reading(OPENED, 800, opens=OPENED), reading(LATEST, 850)],
+        [reading(OPENED, 800), reading(LATEST, 850)],
     )
     return apartment
 
@@ -288,14 +288,11 @@ def test_every_refusal_and_dropped_card_says_what_to_do_next():
         texts.same_day_clash(SERIAL, d),
         texts.serial_taken(SERIAL),
         texts.duplicate_tariff(d),
-        texts.periods_overlap("עורף", d),
-        texts.no_closing_reading(SERIAL, d),
+        texts.billed_reading_locked("water", SERIAL, d, "עורף", d, d),
+        texts.billed_meter_locked("water", SERIAL, "עורף", d, d),
         texts.single_counter_display(SERIAL),
         texts.correction_too_large(120),
-        texts.unknown_apartment("מרתף", NAMES),
-        texts.period_already_open("עורף"),
-        texts.period_already_closed("עורף", d),
-        texts.no_open_period("עורף"),
+        texts.bill_cancel_raced("עורף"),
         texts.tariffs_not_missing(),
         texts.delegate_address_changed(),
         texts.own_address(),

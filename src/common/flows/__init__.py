@@ -3,7 +3,7 @@
 A flow is a small state machine persisted as a pending item: {seq, kind, status, step, version,
 data}. seq orders the queue of pending items and doubles as the reading's seq once one is saved;
 kind names the flow module; status is "reading" while the model reads the photo, "awaiting" while a
-card waits for the user, "parked" while a close waits for a missing meter's photo and shows no card,
+card waits for the user, "parked" while a bill waits for a meter's newer reading and shows no card,
 "standby" while a card waits that shows, and takes typed text, only when no card awaits; step is the
 state within the flow; version grows every time the item shows a card or a choice claims it, so a
 choice names the exact card it answers; data holds the flow's accumulated answers, enough to render
@@ -27,30 +27,27 @@ Building blocks:
 - new_item / make_card / ask / drop / decide: a new pending item, card rendering, the pending
   write, reading a choice or text
 - tag_photo: the reading field on a photo's message, kept current by ask and drop
-- settle_back_dated: a late meter's flags in a closed period it now has readings in
-- classify_context / form_context / message_context: what the classifier is given with typed text
-  (a card's text, fields, asked field and buttons, then the account's records)
+- classify_context / form_context / listed_fields / message_context: what the classifier is given
+  with typed text (a card's text, the saved record it asks about, its fields, asked field and
+  buttons, then the previous request or the waiting cards and dropped photos)
 - ask_back / not_understood: the reply to a message that is no change the app can make, with no
   card or on one; never a bare "not understood", always what can be done or a question
-- on_card / record_operation / apply_edits: what tells a card's operation from a saved record's,
+- on_card / apply_edits: what tells a card's operation from a saved record's,
   and the one path of a typed edit on a card, whatever the flow and the step
 - propose / edit_read / choose_position: the value a photo proposes and the changes to what the
   photo read
-- save_reading / summary / price_on: the reading record, the reply that follows a
-  save, and the price it is charged at
-- period_figures: one meter's period figures at the engine's clock, shared by the summary and
-  the report
+- save_reading / end_vacancy / summary / price_on: the reading record, the vacant mark a saved
+  reading clears, the reply that follows a save, and the price it is charged at
 - add_failed_photos / failed_photos / failure_record: the photos the model failed on, each once,
   recorded with the reading
-- put_period: a new period's row
 - known_meter / live_apartment: the records a refresh re-reads a card from
-- with_apartment / dated_rows: resolving a typed apartment name; card rows with parsed dates
+- dated_rows: card rows with parsed dates
 """
 
 import copy
 from dataclasses import dataclass
 
-from common import account, corrections, texts
+from common import account, billing, corrections, texts
 from common.dates import parse_iso
 from common.fields import (
     DISPLAY_POSITIONS,
@@ -62,17 +59,6 @@ from common.fields import (
     parse,
 )
 from common.model import IntentResult
-from common.periods import (
-    Figures,
-    consumption,
-    covers,
-    figures,
-    new_period,
-    open_period,
-    period_readings,
-    price_in,
-    rebuild_flags,
-)
 
 READING = "reading"
 AWAITING = "awaiting"
@@ -88,6 +74,10 @@ CARD_TARGET = "card"
 ASKED = "asked"
 # The kind of the question flow's item, which a newer card replaces.
 QUESTION = "question"
+# The kind of the place question flow's item, which a newer card replaces too.
+PLACE = "place"
+# The kinds that ask about the message just sent, so a newer card drops a waiting one.
+ASKING_KINDS = (QUESTION, PLACE)
 # The intents answered the same on any card or none, since none of them changes anything.
 ASK_BACK_INTENTS = ("how_to", "which", "not_offered")
 
@@ -164,12 +154,17 @@ def make_card(
     options: list[str],
     labels: dict[str, str] | None = None,
     default: str | None = None,
+    about: str | None = None,
+    yes: str | None = None,
 ) -> dict:
     """labels names the options whose label depends on the item (a date); the rest take their
     fixed label. default is the option the browser highlights as the expected answer, confirm
     when the card offers it and none is given. photo is the stored photo a meter photo's card
     answers, so several photos sent at once each show beside their own reply; None on any
-    other card."""
+    other card. about is the id of the saved record the card asks about, as a correction names
+    it, so a message about "the existing one" reaches that record; None when it asks about
+    none. yes is the option a typed yes takes on a card with no confirm button, set only where
+    yes can mean nothing else; None leaves a yes to the card's not-understood answer."""
     title, lines = text
     if default is None and "confirm" in options:
         default = "confirm"
@@ -187,11 +182,19 @@ def make_card(
         "options": [{"id": option, "label": labels[option]} for option in options],
         "default": default,
         "photo": item["data"]["image_key"] if item["kind"] in READING_KINDS else None,
+        "about": about,
+        "yes": yes,
     }
 
 
 def card_text(card) -> str:
     return "\n".join([card["title"], *card["lines"]])
+
+
+def listed_fields(card, form: dict) -> dict:
+    """A waiting card's fields as its line in the records block lists them, with the saved record
+    the card asks about as about."""
+    return form if card["about"] is None else {**form, "about": card["about"]}
 
 
 def form_context(form: dict) -> str:
@@ -206,10 +209,12 @@ def asked_field(item) -> str | None:
 
 
 def classify_context(card, form: dict, asked: str | None = None) -> str:
-    """The card as the classifier is given it: its text, its fields when it has any, so an edit
-    can name one, and the field it asked for again, then its button labels when it has any, so a
-    message can name a button."""
+    """The card as the classifier is given it: its text, the saved record it asks about, its
+    fields when it has any, so an edit can name one, and the field it asked for again, then its
+    button labels when it has any, so a message can name a button."""
     parts = [card_text(card)]
+    if card["about"] is not None:
+        parts.append(f"{texts.ABOUT_TITLE}: {card['about']}")
     if form:
         parts.append(form_context(form))
     if asked is not None:
@@ -220,10 +225,13 @@ def classify_context(card, form: dict, asked: str | None = None) -> str:
     return "\n".join(parts)
 
 
-def message_context(records: str, card_context: str | None = None) -> str:
+def message_context(
+    records: str, card_context: str | None = None, previous: str | None = None
+) -> str:
     """The context of typed text: the waiting card's classify_context when a card takes the text,
-    then the block of waiting cards and dropped photos, so a change can name one by its id."""
-    parts = [] if card_context is None else [card_context]
+    else the previous request's line when there is one, then the block of waiting cards and
+    dropped photos, so a change can name one by its id."""
+    parts = [part for part in (card_context, previous) if part is not None]
     if records:
         parts.append(records)
     return "\n".join(parts)
@@ -237,9 +245,9 @@ def ask(engine, user, item, step, render) -> list[Reply]:
     """Shows the item's card for step, under a new version, which asks for no field. An item's
     first card drops a question still waiting, since the person has moved on to something newer
     and the question's answer must not take text meant for the new card."""
-    if item["version"] == 0 and item["kind"] != QUESTION:
+    if item["version"] == 0 and item["kind"] not in ASKING_KINDS:
         for waiting in engine.store.pending(user.email):
-            if waiting["kind"] == QUESTION:
+            if waiting["kind"] in ASKING_KINDS:
                 drop(engine, user, waiting, [])
     item.update(step=step, status=AWAITING, version=item["version"] + 1)
     item.pop(ASKED, None)
@@ -256,8 +264,9 @@ def drop(engine, user, item, replies: list[Reply], state="dropped") -> list[Repl
 
 def tag_photo(engine, user, item, state):
     """Records on a meter photo's message what the photo read and where it stands: awaiting,
-    saved or dropped. The meter type and the place are None until the flow knows them."""
-    if item["kind"] not in READING_KINDS:
+    saved or dropped. The meter type and the place are None until the flow knows them. A reading
+    typed with no photo has no photo message to tag."""
+    if item["kind"] not in READING_KINDS or item["data"]["image_key"] is None:
         return
     data = item["data"]
     reading = {key: data.get(key) for key in ("meter_type", "apartment", "property")}
@@ -266,12 +275,15 @@ def tag_photo(engine, user, item, state):
 
 def decide(engine, item, action) -> tuple[str, IntentResult | None]:
     """Returns the option id of a choice, or the intent name of typed text with its arguments.
-    The engine has already checked that a choice's option is on the card."""
+    The engine has already checked that a choice's option is on the card. A confirm typed on a
+    card that names a yes option takes that option."""
     if action.choice is not None:
         return action.choice.option, None
     intent = action.intent
     card = engine.flow(item).card(item)
     labels = {option["label"]: option["id"] for option in card["options"]}
+    if intent.intent == "confirm" and card["yes"] is not None:
+        return card["yes"], None
     # A typed button label answers as the button does; a label the card lacks gets what the
     # card takes.
     if intent.intent == "choose_option" and intent.name in labels:
@@ -329,15 +341,6 @@ def ask_back(engine, user, intent) -> list[Reply]:
 def on_card(operation) -> bool:
     """True for an operation on a waiting card, as opposed to a saved record."""
     return operation.target.partition("|")[0] == CARD_TARGET
-
-
-def record_operation(operation, form: dict):
-    """The operation with a form field that is a record's id (a close card lists its closing
-    readings so) aimed at that record's value, which is what setting such a field means. Any other
-    operation is returned as it is."""
-    if operation.target == CARD_TARGET and operation.field in form and "|" in operation.field:
-        return operation.model_copy(update={"target": operation.field, "field": "value"})
-    return operation
 
 
 def _typed_edit(flow, item, form, operation, today) -> tuple[str, object]:
@@ -436,7 +439,7 @@ def edit_read(data, field, value):
             value=value, position=None, alternatives=None, value_uncertain=False, resets=False
         )
     elif field == "date":
-        data.update(reading_date=value, resets=False)
+        data.update(reading_date=value, date_is_sent_day=False, resets=False)
     elif field == "serial":
         data.setdefault("read_serial", data["serial"])
         data.update(serial=value, serial_unreadable=False, serial_uncertain=False, resets=False)
@@ -459,6 +462,7 @@ def reading_text(data):
         data["value"],
         data["value_uncertain"],
         parse_iso(data["reading_date"]),
+        data["date_is_sent_day"],
         data["alternatives"],
         data["position"],
     )
@@ -509,10 +513,6 @@ def known_meter(engine, user, data) -> dict | None:
     return meter
 
 
-def current_period(engine, user, apartment_id) -> dict | None:
-    return open_period(engine.store.periods(user.account, apartment_id))
-
-
 def add_failed_photos(data, keys):
     """Adds to the photos the model failed on each key not listed yet, so each is listed once."""
     for key in keys:
@@ -523,7 +523,10 @@ def add_failed_photos(data, keys):
 def failed_photos(data) -> list[str]:
     """The photos the model failed on along the way to this reading: the superseded unreadable
     ones, then this one when the confirmed value is not among the values it read or the owner
-    corrected its serial. A reopened photo the model read no meter type in is listed already."""
+    corrected its serial. A reopened photo the model read no meter type in is listed already. A
+    reading typed with no photo has no photo of its own to list."""
+    if data["image_key"] is None:
+        return data["failed_photos"]
     read_values = [c["value"] for c in data["candidates"] if readable(c)]
     serial_corrected = "read_serial" in data and data["read_serial"] != data["serial"]
     listed = data["image_key"] in data["failed_photos"]
@@ -539,7 +542,9 @@ def failure_record(engine, data) -> dict:
     return dict(zip(FAILURE_FIELDS, (failed, engine.model_name))) if failed else {}
 
 
-def save_reading(engine, user, item, opens=None, closes=None) -> dict:
+def save_reading(engine, user, item, apartment, late=False) -> dict:
+    """Writes the item's reading of a meter of apartment, flagged late when its date falls on or
+    before the meter's billing start. A saved reading ends the apartment's vacancy."""
     data = item["data"]
     reading = {
         "date": data["reading_date"],
@@ -547,73 +552,46 @@ def save_reading(engine, user, item, opens=None, closes=None) -> dict:
         "value": data["value"],
         "image_key": data["image_key"],
         "recorded_by": user.email,
-        "opens_period": opens,
-        "closes_period": closes,
         "resets": data["resets"],
+        **({"late": True} if late else {}),
         **failure_record(engine, data),
     }
     engine.store.put_reading(user.account, data["serial"], reading)
+    end_vacancy(engine, user, apartment)
     return reading
 
 
-def settle_back_dated(engine, user, meter, reading) -> dict:
-    """A reading dated inside a closed period the meter has no closing reading in re-flags the
-    meter from the period dates, as the close would have had the meter been there; a period it
-    then closes is due for its report. A meter that closes the period keeps its flags, since a
-    back-dated reading displaces a closing reading only by the user's choice. Returns the reading
-    as stored after."""
-    account, serial = user.account, meter["serial"]
-    periods = engine.store.periods(account, meter["apartment_id"])
-    readings = engine.store.readings(account, serial)
-    closed_by_meter = {r["closes_period"] for r in readings}
-    if not any(
-        p["closed_on"] is not None
-        and p["start"] not in closed_by_meter
-        and covers(p, reading["date"])
-        for p in periods
-    ):
-        return reading
-    before = {r["seq"]: (r["opens_period"], r["closes_period"]) for r in readings}
-    rebuild_flags(readings, periods)
-    for r in readings:
-        opens, closes = r["opens_period"], r["closes_period"]
-        if (opens, closes) == before[r["seq"]]:
-            continue
-        engine.store.update_reading(
-            account, serial, r["date"], r["seq"], opens_period=opens, closes_period=closes
-        )
-        if closes is not None and closes != before[r["seq"]][1]:
-            engine.report_due(meter["apartment_id"], closes)
-    return next(r for r in readings if r["seq"] == reading["seq"])
+def end_vacancy(engine, user, apartment):
+    """A saved reading shows the apartment is lived in again, so its vacant mark goes."""
+    if apartment["vacant"]:
+        engine.store.update_apartment(user.account, apartment["id"], vacant=False)
 
 
 def price_on(engine, user, meter_type, d) -> float | None:
-    return price_in(engine.store.tariffs(user.account), meter_type, d)
-
-
-def period_figures(engine, user, meter_type, readings, period) -> Figures | None:
-    if consumption(readings, period) is None:
-        return None
-    return figures(meter_type, readings, period, engine.store.tariffs(user.account), engine.clock())
+    return billing.price_in(engine.store.tariffs(user.account), meter_type, d)
 
 
 def summary(engine, user, meter, reading) -> Reply:
+    """The reply to a saved reading: the consumption since the meter's previous reading and since
+    its billing start, priced at the tariff in force on the reading's date."""
     apartment, prop = place(engine, user, meter["apartment_id"])
     readings = engine.store.readings(user.account, meter["serial"])
     index = [r["seq"] for r in readings].index(reading["seq"])
     reading = readings[index]
     previous = readings[index - 1] if index > 0 else None
+    following = readings[index + 1] if index + 1 < len(readings) else None
     since_previous = None
     if previous is not None and not reading["resets"]:
         since_previous = reading["value"] - previous["value"]
-    periods = engine.store.periods(user.account, meter["apartment_id"])
-    containing = [p for p in periods if reading in period_readings(readings, p)]
-    period_units = amount = None
-    if containing:
-        figures = period_figures(
-            engine, user, meter["type"], readings, _reported(reading, containing)
+    start = billing.billing_start(meter, readings)
+    start_date = start_units = amount = None
+    if start["seq"] != reading["seq"]:
+        start_date = parse_iso(start["date"])
+        start_units = billing.units(readings, start, reading)
+        tariffs = engine.store.tariffs(user.account)
+        _, amount, _ = billing.priced(
+            meter["type"], start_units, start["date"], reading["date"], tariffs
         )
-        period_units, amount = figures.consumption.units, figures.amount
     return Reply(
         texts.summary_after_save(
             prop["name"],
@@ -621,36 +599,14 @@ def summary(engine, user, meter, reading) -> Reply:
             meter["type"],
             previous,
             reading,
+            following,
             since_previous,
-            period_units,
+            start_date,
+            meter["billed_to"] is not None,
+            start_units,
             amount,
         )
     )
-
-
-def _reported(reading, containing) -> dict:
-    """The period a reading's reply reports on: the one it closes, since a closing reading also
-    opens the next period, else the latest period that holds it."""
-    if reading["closes_period"] is not None:
-        [closed] = [p for p in containing if p["start"] == reading["closes_period"]]
-        return closed
-    return containing[-1]
-
-
-def put_period(engine, user, apartment_id, start, months):
-    engine.store.put_period(user.account, apartment_id, new_period(start, months))
-
-
-def with_apartment(engine, user, name, act) -> list[Reply]:
-    apartments = engine.store.apartments(user.account)
-    if not apartments:
-        return [Reply(texts.no_apartments())]
-    matches = apartments if name is None else [a for a in apartments if a["name"] == name]
-    if len(matches) == 1:
-        return act(matches[0])
-    if not matches:
-        return [Reply(texts.unknown_apartment(name, [a["name"] for a in apartments]))]
-    return [Reply(texts.which_apartment([a["name"] for a in matches]))]
 
 
 def dated_rows(rows) -> list[tuple]:

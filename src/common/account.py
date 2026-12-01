@@ -5,24 +5,25 @@ the exact rows to write, which the store applies in one transaction.
 
 Core pieces:
 - Account: properties, apartments, meters, tariffs and delegates as lists, readings by meter
-  serial and periods by apartment id; copy() is a deep copy
+  serial and bills by apartment id; copy() is a deep copy
 - load: reads every record of an account from the store, each meter with its former_serials
   and replaces, the serial of the meter its link retired; the delegates only for an owner
 - Writes: per table, the rows to put and the rows to delete, each as a (scope, record) pair,
-  where scope is the apartment id for a period, the meter serial for a reading, the user's
-  address for a pending item, None elsewhere;
-  the store derives the pk and sk from the pair. Keyed by table name, so a further table joins
-  without a change of shape. size() counts the rows.
+  where scope is the apartment id for a bill, the meter serial for a reading, the user's
+  address for a pending item, None elsewhere; the store derives the pk and sk from the pair.
+  Keyed by table name, so a further table joins without a change of shape. size() counts the
+  rows.
 - diff: the Writes from one copy to another; a record whose key changed is deleted under the old
   key and put under the new one
-- RECORD_KINDS / records / reading_id / period_id: an account's records of one kind by their id,
-  the part of an operation's target after the kind's name
-- apartment_readings / move_period / realign: an apartment's readings and the rules that keep
-  periods and their reading flags in step on a copy
+- RECORD_KINDS / records / reading_id: an account's records of one kind by their id, the part
+  of an operation's target after the kind's name
+- apartment_readings: an apartment's readings, over every meter it ever had
 - display_position: a meter's stored display choice as the field's value
 - record_lines / listed_context: the lines the classifier reads, one per record, and one per
   waiting card and per dropped photo, so an operation can name each by its id
 - lookup: the record lines a find_records call asks for, by apartment, meter type and date
+- place_name / apartments_matching / places_named: an apartment as the owner names it, the
+  apartments a lookup's words match, and the apartments a recorded name names exactly
 """
 
 import copy
@@ -31,10 +32,9 @@ from dataclasses import dataclass, field
 
 from common import prompts, texts
 from common.access import OWNER
-from common.dates import next_day
+from common.billing import PRICES
 from common.fields import DISPLAY_POSITIONS, PHOTO_KINDS
 from common.model import RecordsQuery
-from common.periods import PRICES
 from common.store import reading_key, row_key
 
 _UNQUOTED = str.maketrans("", "", texts.QUOTE_MARKS)
@@ -52,10 +52,10 @@ class Account:
     apartments: list
     meters: list
     readings: dict  # Key: meter serial; value: that meter's readings, ordered by date and seq
-    periods: dict  # Key: apartment id; value: that apartment's periods, ordered by start
     tariffs: list
     # The account's delegate rows of the access table, ordered by address; held only for an owner
     delegates: list
+    bills: dict  # Key: apartment id; value: that apartment's bills, oldest first
 
     def copy(self) -> "Account":
         return copy.deepcopy(self)
@@ -84,7 +84,7 @@ def load(store, account_id, role) -> Account:
         apartments=apartments,
         meters=meters,
         readings={m["serial"]: store.readings(account_id, m["serial"]) for m in meters},
-        periods={a["id"]: store.periods(account_id, a["id"]) for a in apartments},
+        bills={a["id"]: store.bills(account_id, a["id"]) for a in apartments},
         tariffs=store.tariffs(account_id),
         delegates=store.delegates(account_id) if role == OWNER else [],
     )
@@ -94,7 +94,7 @@ def _rows(account: Account) -> dict:
     """Every record by table, as (scope, record) pairs."""
     rows = {table: [(None, record) for record in getattr(account, table)] for table in _FLAT_TABLES}
     rows["access"] = [(None, delegate) for delegate in account.delegates]
-    rows["periods"] = [(a, p) for a, periods in account.periods.items() for p in periods]
+    rows["bills"] = [(a, b) for a, bills in account.bills.items() for b in bills]
     rows["readings"] = [(s, r) for s, readings in account.readings.items() for r in readings]
     return rows
 
@@ -130,10 +130,6 @@ def reading_id(serial, reading) -> str:
     return f"{serial}|{reading_key(reading['date'], reading['seq'])}"
 
 
-def period_id(apartment_id, start) -> str:
-    return f"{apartment_id}|{start}"
-
-
 # Per record kind, the (id, record) pairs of an account.
 _RECORD_PAIRS = {
     "property": lambda state: [(p["id"], p) for p in state.properties],
@@ -141,11 +137,6 @@ _RECORD_PAIRS = {
     "meter": lambda state: [(m["serial"], m) for m in state.meters],
     "reading": lambda state: [
         (reading_id(serial, r), r) for serial, readings in state.readings.items() for r in readings
-    ],
-    "period": lambda state: [
-        (period_id(apartment_id, p["start"]), p)
-        for apartment_id, periods in state.periods.items()
-        for p in periods
     ],
     "tariff": lambda state: [(t["effective_date"], t) for t in state.tariffs],
     "delegate": lambda state: [(d["email"], d) for d in state.delegates],
@@ -166,30 +157,6 @@ def apartment_readings(state: Account, apartment_id) -> list:
         if meter["apartment_id"] == apartment_id
         for r in state.readings[meter["serial"]]
     ]
-
-
-def move_period(state: Account, apartment_id, period, start):
-    """Moves a period of the apartment to a new start, with the reading flags that name it."""
-    for r in apartment_readings(state, apartment_id):
-        for flag in ("opens_period", "closes_period"):
-            if r[flag] == period["start"]:
-                r[flag] = start
-    period["start"] = start
-    state.periods[apartment_id].sort(key=lambda p: p["start"])
-
-
-def realign(state: Account, apartment_id, closed_start, next_start):
-    """After a closing reading moved: closed_on becomes the latest closing reading's date again,
-    and the next period, when there is one, moves to start the day after it."""
-    periods = {p["start"]: p for p in state.periods[apartment_id]}
-    closed_on = max(
-        r["date"]
-        for r in apartment_readings(state, apartment_id)
-        if r["closes_period"] == closed_start
-    )
-    periods[closed_start]["closed_on"] = closed_on
-    if next_start is not None and next_day(closed_on) != next_start:
-        move_period(state, apartment_id, periods[next_start], next_day(closed_on))
 
 
 def display_position(meter) -> str | None:
@@ -225,8 +192,6 @@ def _reading_lines(state, meter, limit, latest, on_date=None) -> list[str]:
             "value": r["value"],
             "date": r["date"],
             "resets": r["resets"],
-            "opens_period": r["opens_period"],
-            "closes_period": r["closes_period"],
         }
         if is_latest:
             fields["latest"] = True
@@ -248,7 +213,9 @@ def _apartment_line(a, properties) -> str:
     fields = {
         "name": a["name"],
         "property": properties[a["property_id"]]["name"],
-        "months": a["period_months"],
+        "hint_months": a["hint_months"],
+        "prepaid_electricity": a["prepaid_electricity"],
+        "prepaid_water": a["prepaid_water"],
     }
     return _line("apartment", a["id"], fields)
 
@@ -261,18 +228,6 @@ def _meter_line(m, apartments) -> str:
         "retired_at": m["retired_at"],
     }
     return _line("meter", m["serial"], fields)
-
-
-def _period_lines(state: Account, apartment_id, apartments) -> list[str]:
-    lines = []
-    for p in state.periods.get(apartment_id, []):
-        fields = {
-            "apartment": apartments[apartment_id]["name"],
-            "months": p["months"],
-            "closed_on": p["closed_on"],
-        }
-        lines.append(_line("period", period_id(apartment_id, p["start"]), fields))
-    return lines
 
 
 def _tariff_lines(state: Account) -> list[str]:
@@ -316,8 +271,6 @@ def record_lines(state: Account, limit: int) -> list[str]:
     for m in state.meters:
         lines.append(_meter_line(m, apartments))
         lines.extend(_reading_lines(state, m, limit, latest))
-    for apartment_id in state.periods:
-        lines.extend(_period_lines(state, apartment_id, apartments))
     return [*lines, *_tariff_lines(state), *_delegate_lines(state)]
 
 
@@ -336,26 +289,59 @@ def _words(text: str) -> set[str]:
     return {w for w in _WORD_BREAKS.split(text.translate(_UNQUOTED).casefold()) if w}
 
 
+def place_name(state: Account, apartment: dict) -> str:
+    """An apartment as the owner names it: its property, then its own name."""
+    return f"{records(state, 'property')[apartment['property_id']]['name']} / {apartment['name']}"
+
+
+def apartments_matching(state: Account, name: str) -> list[dict]:
+    """The apartments every word of name is a word of, in their property's name or their own."""
+    wanted = _words(name)
+    return [a for a in state.apartments if wanted <= _words(place_name(state, a))]
+
+
+def _plain(name: str) -> str:
+    """A name as two spellings of it compare: quote marks dropped, case folded, spaces single."""
+    return " ".join(name.translate(_UNQUOTED).casefold().split())
+
+
+def places_named(state: Account, name: str | None) -> list[dict]:
+    """The apartments name records: every apartment when name is None; else the apartment of
+    that name, or of that "property / apartment", or every apartment of the property of that
+    name. Only quote marks, case and spacing may differ from the record."""
+    if name is None:
+        return list(state.apartments)
+    wanted = _plain(name)
+    properties = records(state, "property")
+    return [
+        a
+        for a in state.apartments
+        if wanted
+        in (
+            _plain(a["name"]),
+            _plain(place_name(state, a)),
+            _plain(properties[a["property_id"]]["name"]),
+        )
+    ]
+
+
 def lookup(state: Account, query: RecordsQuery, limit: int) -> str:
     """The records a find_records call asks for. A named apartment, matched when every word of
     the query is a word of its property and apartment names, brings its property, its meters of
-    the named type with their latest limit readings and those of the named date, and its periods;
-    a property matched by its own name comes with no apartment. No name, or a blank one, brings
-    every property, apartment and meter without readings. Every answer carries the reading saved
+    the named type with their latest limit readings and those of the named date; a property
+    matched by its own name comes with no apartment. No name, or a blank one, brings every
+    property, apartment and meter without readings. Every answer carries the reading saved
     last, which an undo names, and tariff and delegate lines join when asked for. A name nothing
     matches answers with every apartment's name."""
     properties = records(state, "property")
     apartments = records(state, "apartment")
     wanted = set() if query.apartment is None else _words(query.apartment)
 
-    def place(a) -> str:
-        return f"{properties[a['property_id']]['name']} / {a['name']}"
-
     if wanted:
-        chosen = [a for a in state.apartments if wanted <= _words(place(a))]
+        chosen = apartments_matching(state, query.apartment)
         named = [p for p in state.properties if wanted <= _words(p["name"])]
         if not chosen and not named:
-            names = ", ".join(place(a) for a in state.apartments)
+            names = ", ".join(place_name(state, a) for a in state.apartments)
             lines = [prompts.NO_APARTMENT_MATCH.format(query=query.apartment, names=names)]
             return "\n".join(lines + _extra_lines(state, query, lines))
         shown = {a["property_id"] for a in chosen} | {p["id"] for p in named}
@@ -373,9 +359,6 @@ def lookup(state: Account, query: RecordsQuery, limit: int) -> str:
         lines.append(_meter_line(m, apartments))
         if wanted:
             lines.extend(_reading_lines(state, m, limit, latest, query.reading_date))
-    if wanted:
-        for a in chosen:
-            lines.extend(_period_lines(state, a["id"], apartments))
     return "\n".join(lines + _extra_lines(state, query, lines))
 
 

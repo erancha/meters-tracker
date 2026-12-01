@@ -27,19 +27,19 @@ from common.model import IntentResult, MeterReadingResult, ModelRefused
 
 
 def _electric_apartment(kit, display_choice):
-    apartment = kit.apartment(start="2026-10-01")
+    apartment = kit.apartment()
     kit.meter(
         apartment,
         "E-392",
         "electricity",
-        [reading("2026-10-01", 392000, opens="2026-10-01")],
+        [reading("2026-10-01", 392000)],
         display_choice=display_choice,
     )
     return apartment
 
 
 def _water_apartment(kit, readings):
-    apartment = kit.apartment(start="2026-10-01")
+    apartment = kit.apartment()
     kit.meter(apartment, "W-1250", "water", readings)
     return apartment
 
@@ -88,26 +88,78 @@ def test_not_a_meter_leaves_no_pending(env, ddb):
 
 def test_duplicate_same_date_is_offered_not_saved(env, ddb):
     kit = Kit([IntentResult(intent="reject")])
-    apartment = _electric_apartment(kit, display_choice=0)
+    _electric_apartment(kit, display_choice=0)
     kit.store.put_reading(ACCOUNT, "E-392", reading("2026-10-29", 392691))
     kit.send_photo(electricity())
     result = kit.choose("confirm")
     card = result.snapshot.card
     assert card["kind"] == "duplicate"
     assert "392,691" in result.replies[-1].text
-    assert options(card) == ["confirm"]
+    assert options(card) == ["replace", "reject"]
     assert len(kit.readings("E-392")) == 2
     kit.say("לא")
     assert len(kit.readings("E-392")) == 2
     assert kit.store.pending(USER.email) == []
-    assert kit.periods(apartment)[0]["closed_on"] is None
+
+
+def _on_same_day(kit):
+    _water_apartment(kit, [reading("2026-10-01", 1000), reading("2026-10-29", 1050)])
+    kit.send_photo(water(1100))
+    return kit.choose("confirm").snapshot.card
+
+
+def test_the_same_day_card_replaces_on_its_button(env, ddb):
+    kit = Kit()
+    assert _on_same_day(kit)["kind"] == "duplicate"
+    kit.choose("replace")
+    assert [(r["date"], r["value"]) for r in kit.readings("W-1250")] == [
+        ("2026-10-01", 1000),
+        ("2026-10-29", 1100),
+    ]
+
+
+def test_the_same_day_card_cancels_on_its_button(env, ddb):
+    kit = Kit()
+    _on_same_day(kit)
+    kit.choose("reject")
+    assert [r["value"] for r in kit.readings("W-1250")] == [1000, 1050]
+    assert kit.store.pending(USER.email) == []
+
+
+def test_the_previous_reading_on_a_same_day_card_is_the_one_the_card_names(env, ddb):
+    """The owner's message about "the previous" reading reaches the reading the card shows, so
+    re-dating it frees the day and the new reading is saved beside it."""
+    kit = Kit()
+    card = _on_same_day(kit)
+    existing = "reading|W-1250|2026-10-29#2026-10-29T08:00:00"
+    assert card["about"] == existing
+    kit.model.queue(edit("date", "2026-10-15", target=existing))
+    kit.say("הקריאה הקודמת היתה מ-15/10")
+    _, context = kit.model.classified[-1]
+    assert f"{texts.ABOUT_TITLE}: {existing}" in context
+    assert f"about={existing}" in context
+    assert kit.choose("confirm").snapshot.card["kind"] == "reading"
+    kit.choose("confirm")
+    assert [(r["date"], r["value"]) for r in kit.readings("W-1250")] == [
+        ("2026-10-01", 1000),
+        ("2026-10-15", 1050),
+        ("2026-10-29", 1100),
+    ]
+
+
+def test_a_photo_dated_the_day_it_was_sent_says_so(env, ddb):
+    kit = Kit([edit("date", "2026-10-10")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
+    kit.send_photo(water(1100))
+    sent_day = texts.SENT_DAY_LINES[0].format("29/10/2026")
+    assert kit.card()["lines"][-2:] == [sent_day, texts.SENT_DAY_LINES[1]]
+    kit.say("צולם ב-10/10")
+    assert kit.card()["lines"][-1] == texts.DATE_LINE.format("10/10/2026")
 
 
 def test_backdated_reading_inserts_by_date(env, ddb):
     kit = Kit([edit("date", "2026-10-10")])
-    _water_apartment(
-        kit, [reading("2026-10-01", 1000, opens="2026-10-01"), reading("2026-10-20", 1100)]
-    )
+    _water_apartment(kit, [reading("2026-10-01", 1000), reading("2026-10-20", 1100)])
     kit.send_photo(water(1050), note="צולם ב-10/10")
     assert "10/10/2026" in "\n".join(kit.card()["lines"])
     kit.choose("confirm")
@@ -120,61 +172,30 @@ def test_backdated_reading_inserts_by_date(env, ddb):
 
 def test_a_note_is_classified_with_the_date_the_photo_would_take(env, ddb):
     kit = Kit([edit("date", "2026-10-10")])
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1100), note="צולם ב-10/10")
     assert kit.model.classified == [("צולם ב-10/10", f"{texts.FORM_TITLE}:\ndate: 2026-10-29")]
 
 
 def test_a_note_that_is_only_a_date_dates_the_reading(env, ddb):
     kit = Kit([edit(None, "2026-10-10")])
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1100), note="10/10")
     assert "10/10/2026" in card_text(kit.card())
 
 
 def test_a_note_naming_a_day_after_the_photo_keeps_the_day_it_was_sent(env, ddb):
     kit = Kit([edit("date", "2026-10-30")])
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1100), note="צולם מחר")
     assert "29/10/2026" in card_text(kit.card())
 
 
 def test_a_note_naming_no_date_keeps_the_day_it_was_sent(env, ddb):
     kit = Kit([edit("serial", "W-1250")])
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1100), note="המונה של עורף")
     assert "29/10/2026" in card_text(kit.card())
-
-
-def test_backdated_before_closing_offers_swap(env, ddb):
-    kit = Kit([edit("date", "2026-10-01")])
-    apartment = kit.apartment(start="2026-08-01", closed_on="2026-10-05")
-    kit.period(apartment, "2026-10-06")
-    kit.meter(
-        apartment,
-        "W-1250",
-        "water",
-        [
-            reading("2026-08-01", 1000, opens="2026-08-01"),
-            reading("2026-10-05", 1300, opens="2026-10-06", closes="2026-08-01"),
-        ],
-    )
-    kit.send_photo(water(1250), note="צולם ב-1/10")
-    result = kit.choose("confirm")
-    assert result.snapshot.card["kind"] == "swap"
-    assert options(result.snapshot.card) == ["reclose", "keep_open"]
-    assert result.snapshot.card["default"] == "reclose"
-    assert len(kit.readings("W-1250")) == 2
-    kit.choose("reclose")
-    assert [(r["date"], r["opens_period"], r["closes_period"]) for r in kit.readings("W-1250")] == [
-        ("2026-08-01", "2026-08-01", None),
-        ("2026-10-01", "2026-10-02", "2026-08-01"),
-        ("2026-10-05", None, None),
-    ]
-    assert [(p["start"], p["closed_on"]) for p in kit.periods(apartment)] == [
-        ("2026-08-01", "2026-10-01"),
-        ("2026-10-02", None),
-    ]
 
 
 def test_retired_serial_is_refused(env, ddb):
@@ -184,10 +205,10 @@ def test_retired_serial_is_refused(env, ddb):
         apartment,
         "W-0999",
         "water",
-        [reading("2026-09-01", 900, opens="2026-09-01")],
+        [reading("2026-09-01", 900)],
         retired_at="2026-10-01",
     )
-    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000, opens="2026-09-01")])
+    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000)])
     result = kit.send_photo(water(950, serial="W-0999"))
     assert [r.text for r in result.replies] == [texts.retired_meter("W-0999", "W-1250")]
     assert kit.store.pending(USER.email) == []
@@ -196,7 +217,7 @@ def test_retired_serial_is_refused(env, ddb):
 
 def test_lower_reading_asks_misread_or_replaced(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1300, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1300)])
     kit.send_photo(water(1250))
     result = kit.choose("confirm")
     assert result.snapshot.card["kind"] == "lower_reading"
@@ -210,10 +231,8 @@ def test_lower_reading_asks_misread_or_replaced(env, ddb):
 
 def test_misread_keeps_display_choice_unsaved(env, ddb):
     kit = Kit()
-    apartment = kit.apartment(start="2026-10-01")
-    kit.meter(
-        apartment, "E-392", "electricity", [reading("2026-10-01", 392700, opens="2026-10-01")]
-    )
+    apartment = kit.apartment()
+    kit.meter(apartment, "E-392", "electricity", [reading("2026-10-01", 392700)])
     kit.send_photo(electricity())
     kit.choose("top")
     result = kit.choose("misread")
@@ -235,7 +254,7 @@ def test_model_failure_leaves_no_pending(env, ddb):
 
 def test_retake_replaces_the_unreadable_card(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(None, unreadable=True))
     result = kit.send_photo(water(1250))
     assert result.snapshot.card["kind"] == "reading"
@@ -246,7 +265,7 @@ def test_retake_replaces_the_unreadable_card(env, ddb):
 def test_two_photos_show_oldest_first_and_confirm_pulls_next(env, ddb):
     kit = Kit()
     apartment = _electric_apartment(kit, display_choice=0)
-    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000, opens="2026-10-01")])
+    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000)])
     first = kit.send_photo(electricity())
     second = kit.send_photo(water())
     assert second.snapshot.card == first.snapshot.card
@@ -260,7 +279,7 @@ def test_two_photos_show_oldest_first_and_confirm_pulls_next(env, ddb):
 def test_confirm_shows_the_next_card_again_at_the_end_of_the_chat(env, ddb):
     kit = Kit()
     apartment = _electric_apartment(kit, display_choice=0)
-    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000, opens="2026-10-01")])
+    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000)])
     kit.send_photo(electricity())
     second = kit.send_photo(water()).replies[-1].card
     result = kit.choose("confirm")
@@ -278,7 +297,7 @@ def test_a_photo_card_names_its_photo(env, ddb):
 
 def test_a_photo_sent_before_an_unreadable_card_showed_is_no_retake_of_it(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     first = kit.send_photo(water(None, unreadable=True)).snapshot.card
     # Several photos in flight together: the next one was sent before this card was shown.
     [item] = kit.store.pending(USER.email)
@@ -292,7 +311,7 @@ def test_a_photo_sent_before_an_unreadable_card_showed_is_no_retake_of_it(env, d
 def test_an_older_photo_read_during_a_turn_is_not_shown_again(env, ddb):
     kit = Kit()
     apartment = _electric_apartment(kit, display_choice=0)
-    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000, opens="2026-10-01")])
+    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000)])
     shown = kit.send_photo(electricity()).snapshot.card
     [item] = kit.store.pending(USER.email)
     read = kit.model.read_meter
@@ -315,7 +334,7 @@ def test_an_older_photo_read_during_a_turn_is_not_shown_again(env, ddb):
 
 def test_unreadable_digit_asks_for_retake_or_value(env, ddb):
     kit = Kit([edit("value", "1251")])
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     result = kit.send_photo(water(None, unreadable=True))
     assert result.snapshot.card["kind"] == "unreadable"
     assert options(result.snapshot.card) == []
@@ -401,7 +420,7 @@ def test_typed_correction_on_a_reading_card_replaces_the_value(env, ddb):
 
 def test_retake_after_unreadable_is_recorded_on_the_saved_reading(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(None, unreadable=True))
     kit.send_photo(water(1250))
     kit.choose("confirm")
@@ -412,7 +431,7 @@ def test_retake_after_unreadable_is_recorded_on_the_saved_reading(env, ddb):
 
 def test_two_failures_then_success_keep_both_keys_in_order(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(None, unreadable=True))
     kit.send_photo(water(None, unreadable=True))
     kit.send_photo(water(1250))
@@ -422,7 +441,7 @@ def test_two_failures_then_success_keep_both_keys_in_order(env, ddb):
 
 def test_a_crash_while_absorbing_a_card_keeps_its_photo_on_the_new_item(env, ddb, monkeypatch):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(None, unreadable=True))
     [first] = kit.store.pending(USER.email)
 
@@ -438,7 +457,7 @@ def test_a_crash_while_absorbing_a_card_keeps_its_photo_on_the_new_item(env, ddb
 
 def test_reading_confirmed_as_proposed_carries_no_record(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1250))
     kit.choose("confirm")
     saved = kit.readings("W-1250")[-1]
@@ -447,7 +466,7 @@ def test_reading_confirmed_as_proposed_carries_no_record(env, ddb):
 
 def test_typed_value_marks_the_saved_photo_as_failed(env, ddb):
     kit = Kit([edit("value", "1260")])
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1250))
     kit.say("הקריאה היא 1260")
     kit.choose("confirm")
@@ -466,8 +485,8 @@ def test_choosing_the_other_display_number_is_not_a_failure(env, ddb):
 
 def test_unreadable_card_of_another_serial_stays_out_of_the_chain(env, ddb):
     kit = Kit()
-    apartment = _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
-    kit.meter(apartment, "W-2", "water", [reading("2026-10-01", 500, opens="2026-10-01")])
+    apartment = _water_apartment(kit, [reading("2026-10-01", 1000)])
+    kit.meter(apartment, "W-2", "water", [reading("2026-10-01", 500)])
     kit.send_photo(water(None, serial="W-2", unreadable=True))
     result = kit.send_photo(water(1250))
     kit.choose_on(result.replies[-1].card, "confirm")
@@ -477,11 +496,11 @@ def test_unreadable_card_of_another_serial_stays_out_of_the_chain(env, ddb):
 
 def test_duplicate_replace_saves_the_chain(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-29", 1200, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-29", 1200)])
     kit.send_photo(water(None, unreadable=True))
     kit.send_photo(water(1250))
     kit.choose("confirm")
-    kit.choose("confirm")
+    kit.choose("replace")
     replaced = kit.readings("W-1250")[-1]
     assert replaced["value"] == 1250
     assert replaced["failed_photos"] == kit.photo_keys()[:1]
@@ -489,14 +508,14 @@ def test_duplicate_replace_saves_the_chain(env, ddb):
 
 def test_clean_duplicate_replace_clears_the_replaced_record(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(None, unreadable=True))
     kit.send_photo(water(1250))
     kit.choose("confirm")
     assert "failed_photos" in kit.readings("W-1250")[-1]
     kit.send_photo(water(1251))
     kit.choose("confirm")
-    kit.choose("confirm")
+    kit.choose("replace")
     replaced = kit.readings("W-1250")[-1]
     assert replaced["value"] == 1251
     assert "failed_photos" not in replaced and "model" not in replaced
@@ -537,7 +556,7 @@ def test_typed_serial_on_unreadable_card_moves_the_photo_to_that_serial(env, ddb
 def test_a_retired_meter_with_no_live_meter_of_its_type_is_refused_naming_none(env, ddb):
     kit = Kit()
     apartment = kit.apartment()
-    rows = [reading("2026-09-01", 1000, opens="2026-09-01")]
+    rows = [reading("2026-09-01", 1000)]
     kit.meter(apartment, "W-1", "water", rows, retired_at="2026-09-10")
     result = kit.send_photo(water(1300, serial="W-1"))
     assert [r.text for r in result.replies] == [texts.retired_meter_alone("W-1")]
@@ -546,12 +565,12 @@ def test_a_retired_meter_with_no_live_meter_of_its_type_is_refused_naming_none(e
 
 
 def _labelled_apartment(kit, label):
-    apartment = kit.apartment(start="2026-10-01")
+    apartment = kit.apartment()
     kit.meter(
         apartment,
         label,
         "electricity",
-        [reading("2026-10-01", 392000, opens="2026-10-01")],
+        [reading("2026-10-01", 392000)],
         display_choice=0,
     )
 
@@ -611,7 +630,7 @@ def test_the_read_log_line_carries_the_handwritten_label(env, ddb, caplog):
 
 def test_a_serial_one_digit_off_a_live_meter_reads_as_that_meter(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     result = kit.send_photo(water(1250, serial="W-1256"))
     assert result.replies[0].text == texts.serial_matched("W-1256", "W-1250")
     assert result.replies[-1].card["kind"] == "reading"
@@ -622,7 +641,7 @@ def test_a_serial_one_digit_off_a_live_meter_reads_as_that_meter(env, ddb):
 @pytest.mark.parametrize("serial", ["W-1266", "W-12560", "W-125"])
 def test_a_serial_further_off_is_a_new_meter(env, ddb, serial):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     result = kit.send_photo(water(1250, serial=serial))
     assert result.replies[-1].card["kind"] != "reading"
     [item] = kit.store.pending(USER.email)
@@ -631,9 +650,9 @@ def test_a_serial_further_off_is_a_new_meter(env, ddb, serial):
 
 def test_a_serial_one_digit_off_two_live_meters_is_a_new_meter(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
-    other = kit.apartment(name="אחורית", start="2026-10-01")
-    kit.meter(other, "W-1251", "water", [reading("2026-10-01", 500, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
+    other = kit.apartment(name="אחורית")
+    kit.meter(other, "W-1251", "water", [reading("2026-10-01", 500)])
     kit.send_photo(water(1250, serial="W-1259"))
     [item] = kit.store.pending(USER.email)
     assert item["data"]["serial"] == "W-1259"
@@ -643,7 +662,7 @@ def test_a_serial_one_digit_off_a_retired_meter_is_not_matched(env, ddb):
     kit = Kit()
     apartment = kit.apartment()
     kit.meter(apartment, "W-0999", "water", [reading("2026-09-01", 900)], retired_at="2026-10-01")
-    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000, opens="2026-09-01")])
+    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000)])
     kit.send_photo(water(1250, serial="W-0998"))
     [item] = kit.store.pending(USER.email)
     assert item["data"]["serial"] == "W-0998"
@@ -659,7 +678,7 @@ def test_a_serial_one_digit_off_a_meter_of_another_type_is_not_matched(env, ddb)
 
 def test_a_serial_matched_one_digit_off_is_saved_as_a_misread(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1250, serial="W-1256"))
     kit.choose("confirm")
     saved = kit.readings("W-1250")[-1]
@@ -676,7 +695,7 @@ def test_an_uncertain_serial_of_a_new_meter_says_so_on_the_first_question(env, d
 
 def test_a_serial_matched_one_digit_off_drops_the_doubt(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1250, serial="W-1256", serial_uncertain=True))
     [item] = kit.store.pending(USER.email)
     assert (item["data"]["serial"], item["data"]["serial_uncertain"]) == ("W-1250", False)
@@ -684,7 +703,7 @@ def test_a_serial_matched_one_digit_off_drops_the_doubt(env, ddb):
 
 def test_an_uncertain_value_is_proposed_with_its_doubt(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     card = kit.send_photo(water(1250, uncertain=True)).snapshot.card
     assert card["kind"] == "reading"
     assert "1,250" in card_text(card) and texts.VALUE_DOUBT in card_text(card)
@@ -694,7 +713,7 @@ def test_an_uncertain_value_is_proposed_with_its_doubt(env, ddb):
 
 def test_a_certain_value_names_no_doubt(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     card = kit.send_photo(water(1250)).snapshot.card
     assert texts.VALUE_DOUBT not in card_text(card)
 
@@ -706,7 +725,7 @@ def _meter_read_lines(caplog):
 def test_a_read_logs_what_the_model_read_and_the_serial_it_matched(env, ddb, caplog):
     caplog.set_level("INFO")
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1250, serial="W-1256", serial_uncertain=True, uncertain=True))
     assert _meter_read_lines(caplog) == [
         {
@@ -727,7 +746,7 @@ def test_a_read_logs_what_the_model_read_and_the_serial_it_matched(env, ddb, cap
 def test_a_read_of_a_known_serial_logs_no_match(env, ddb, caplog):
     caplog.set_level("INFO")
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1250))
     [line] = _meter_read_lines(caplog)
     assert line["matched_serial"] is None
@@ -735,8 +754,8 @@ def test_a_read_of_a_known_serial_logs_no_match(env, ddb, caplog):
 
 def test_typing_the_serial_as_the_reading_asks_for_the_reading(env, ddb):
     kit = Kit([edit("value", "2721058")])
-    apartment = kit.apartment(start="2026-10-01")
-    kit.meter(apartment, "2721058", "water", [reading("2026-10-01", 843, opens="2026-10-01")])
+    apartment = kit.apartment()
+    kit.meter(apartment, "2721058", "water", [reading("2026-10-01", 843)])
     kit.send_photo(water(None, serial="2721058", unreadable=True))
     result = kit.say("2721058")
     assert "2721058" in result.replies[0].text
@@ -747,7 +766,7 @@ def test_typing_the_serial_as_the_reading_asks_for_the_reading(env, ddb):
 
 def test_a_reading_far_above_any_apartment_is_questioned_before_it_is_saved(env, ddb):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 843, opens="2026-10-01")])
+    _water_apartment(kit, [reading("2026-10-01", 843)])
     kit.send_photo(water(8431))
     result = kit.choose("confirm")
     card = result.snapshot.card
@@ -760,9 +779,7 @@ def test_a_reading_far_above_any_apartment_is_questioned_before_it_is_saved(env,
 
 def test_a_jump_is_judged_against_the_meters_own_daily_average(env, ddb):
     kit = Kit()
-    _water_apartment(
-        kit, [reading("2026-10-01", 1000, opens="2026-10-01"), reading("2026-10-15", 1014)]
-    )
+    _water_apartment(kit, [reading("2026-10-01", 1000), reading("2026-10-15", 1014)])
     kit.send_photo(water(1100))
     result = kit.choose("confirm")
     assert result.snapshot.card["kind"] == "jump"
@@ -771,10 +788,41 @@ def test_a_jump_is_judged_against_the_meters_own_daily_average(env, ddb):
 
 def test_a_reading_within_the_meters_usual_consumption_is_saved_with_one_press(env, ddb):
     kit = Kit()
-    _water_apartment(
-        kit, [reading("2026-10-01", 1000, opens="2026-10-01"), reading("2026-10-15", 1014)]
-    )
+    _water_apartment(kit, [reading("2026-10-01", 1000), reading("2026-10-15", 1014)])
     kit.send_photo(water(1070))
     result = kit.choose("confirm")
     assert result.snapshot.card is None
     assert kit.readings("W-1250")[-1]["value"] == 1070
+
+
+def test_a_backdated_reading_above_the_next_one_is_questioned(env, ddb):
+    """56,756 dated before a saved 54,176 would make the meter run back between them."""
+    kit = Kit([edit("date", "2026-10-10")])
+    _water_apartment(kit, [reading("2026-10-20", 1100)])
+    kit.send_photo(water(1150), note="צולם ב-10/10")
+    card = kit.choose("confirm").snapshot.card
+    assert card["kind"] == "above_next"
+    assert options(card) == ["misread", "reject"]
+    assert card["about"] == "reading|W-1250|2026-10-20#2026-10-20T08:00:00"
+    assert "1,100" in card_text(card)
+    kit.choose("reject")
+    assert [r["value"] for r in kit.readings("W-1250")] == [1100]
+
+
+def test_a_reading_dated_before_every_other_names_the_next_one(env, ddb):
+    kit = Kit([edit("date", "2026-10-10")])
+    _water_apartment(kit, [reading("2026-10-20", 1100)])
+    kit.send_photo(water(1050), note="צולם ב-10/10")
+    reply = kit.choose("confirm").replies[-1].text
+    assert texts.no_previous_reading() not in reply
+    assert texts.reading_line("קריאה הבאה", reading("2026-10-20", 1100)) in reply
+
+
+def test_a_yes_on_the_lower_reading_question_takes_no_button(env, ddb):
+    """ "כן" there could mean "yes, misread" or "yes, it is right": it answers no button."""
+    kit = Kit()
+    _water_apartment(kit, [reading("2026-10-01", 1300)])
+    kit.send_photo(water(1250))
+    assert kit.choose("confirm").snapshot.card["kind"] == "lower_reading"
+    kit.model.queue(IntentResult(intent="confirm"))
+    assert kit.say("כן").snapshot.card["kind"] == "lower_reading"

@@ -1,6 +1,7 @@
-"""The period report: when the owner is emailed, once per period after it is closed and fully
-priced, and what the attached PDF says. Each test drives the engine and reads the raw message SES
-received, so the PDF checked is the one the owner gets."""
+"""The bill report: when the owner is emailed, once per bill after it is saved and fully priced,
+what the attached PDF says, and how a failed send is marked on its bill and sent again. Each test
+drives the engine and reads the raw message SES received, so the PDF checked is the one the
+owner gets."""
 
 import email
 from datetime import date
@@ -9,7 +10,7 @@ from io import BytesIO
 
 import boto3
 from conftest import REGION, SES_SENDER
-from engine_kit import ACCOUNT, Kit, edits, electricity, reading, water
+from engine_kit import ACCOUNT, Kit, electricity, reading
 from moto.core import DEFAULT_ACCOUNT_ID
 from moto.ses.models import ses_backends
 from pypdf import PdfReader
@@ -19,7 +20,10 @@ from common.access import DELEGATE, User
 from common.model import IntentResult
 
 START = "2026-09-01"
+END = "2026-10-29"
 SUBJECT = "[הגפן 7 / עורף] קריאות מונים"
+# The property, apartment and span every report line of the apartment's bill names.
+SPAN = ("הגפן 7", "עורף", date(2026, 9, 1), date(2026, 10, 29))
 
 
 def _sent():
@@ -40,40 +44,39 @@ def _body(message) -> str:
     return message.get_body(("plain",)).get_content()
 
 
-def _apartment(kit, water_readings=(), priced=True):
-    """An apartment with both meters opened at START, and prices on record unless priced is
-    False."""
-    apartment = kit.apartment(start=START)
+def _apartment(kit, priced=True):
+    """An apartment whose electricity meter was read 392,000 on START and 392,600 on END, and
+    whose water meter 1,200 on START and 1,230 on 28/10, priced unless priced is False."""
+    apartment = kit.apartment()
     if priced:
         kit.tariff("2026-01-01", 0.6432, 15.62)
     kit.meter(
-        apartment, "E-392", "electricity", [reading(START, 392000, opens=START)], display_choice=0
+        apartment,
+        "E-392",
+        "electricity",
+        [reading(START, 392000), reading(END, 392600)],
+        display_choice=0,
     )
-    kit.meter(apartment, "W-1250", "water", [reading(START, 1200, opens=START), *water_readings])
+    kit.meter(apartment, "W-1250", "water", [reading(START, 1200), reading("2026-10-28", 1230)])
     return apartment
 
 
-def _confirm_electricity(kit, value=392300):
-    kit.send_photo(electricity(top=value, bottom=value + 2))
+def _bill(kit, **fields):
+    """Asks for the apartment's bill and confirms it; the confirming turn's result."""
+    kit.model.queue(IntentResult(intent="bill", name="עורף", **fields))
+    kit.say("סכם את הצריכה לדירה עורף")
     return kit.choose("confirm")
 
 
-def _close(kit, value=392600):
-    """Confirms an electricity reading on 29/10, two days before the period's end, and closes
-    the period with it; the water meter's 28/10 reading is its closing reading."""
-    _confirm_electricity(kit, value)
-    return kit.choose("close")
+def _bills(kit):
+    [apartment] = kit.store.apartments(ACCOUNT)
+    return kit.store.bills(ACCOUNT, apartment["id"])
 
 
-def _closable(kit, **kwargs):
-    kit.today = date(2026, 10, 29)
-    return _apartment(kit, [reading("2026-10-28", 1230)], **kwargs)
-
-
-def test_a_closed_and_priced_period_mails_the_owner_one_pdf(env, ddb):
+def test_a_saved_and_priced_bill_mails_the_owner_one_pdf(env, ddb):
     kit = Kit()
-    _closable(kit)
-    _close(kit)
+    _apartment(kit)
+    _bill(kit)
     [sent] = _sent()
     assert sent.destinations == [ACCOUNT]
     assert sent.raw_data.isascii()
@@ -83,35 +86,25 @@ def test_a_closed_and_priced_period_mails_the_owner_one_pdf(env, ddb):
     assert 'dir="rtl"' in message.get_body(("html",)).get_content()
 
 
-def test_a_reading_in_an_open_period_sends_nothing(env, ddb):
-    kit = Kit(today=date(2026, 10, 1))
+def test_a_reading_sends_nothing(env, ddb):
+    kit = Kit(today=date(2026, 10, 5))
     _apartment(kit)
-    _confirm_electricity(kit)
-    kit.today = date(2026, 10, 5)
-    _confirm_electricity(kit, 392350)
-    assert _sent() == []
-
-
-def test_opening_reading_of_a_new_meter_sends_nothing(env, ddb):
-    kit = Kit(today=date(2026, 10, 1))
-    apartment = kit.apartment(start=START)
-    kit.meter(apartment, "W-1250", "water", [])
-    kit.send_photo(water())
+    kit.send_photo(electricity(392300, 392302))
     kit.choose("confirm")
-    assert len(kit.readings("W-1250")) == 1
     assert _sent() == []
 
 
-def test_the_report_shows_both_meters_closing_figures_and_the_total(env, ddb):
+def test_the_report_shows_each_meters_figures_and_the_total(env, ddb):
     """Electricity: 600 units at 0.6432 is 385.92. Water: 30 units at 15.62 is 468.60."""
     kit = Kit()
-    _closable(kit)
-    _close(kit)
+    _apartment(kit)
+    _bill(kit)
     [message] = _messages()
     text = _pdf_text(message)
     for expected in (
         "הגפן",
         "עורף",
+        "01/09/2026",
         "29/10/2026",
         "E-392",
         "392,000",
@@ -125,163 +118,98 @@ def test_the_report_shows_both_meters_closing_figures_and_the_total(env, ddb):
         "15.62",
         "468.60",
         "854.52",
-        "קריאת סגירה",
+        "קריאת סוף",
     ):
         assert expected in text
-    body = _body(message)
-    for absent in ("צפי", "חישוב סופי", "לא ניתן לחשב", "אין קריאה בתקופה"):
-        assert absent not in text and absent not in body
-    assert "854.52" in body
+    assert "854.52" in _body(message)
+    assert _bills(kit)[0]["report_sent_at"] is not None
 
 
-def test_a_close_of_an_apartment_with_one_meter_type_sends_nothing(env, ddb, caplog):
-    kit = Kit(today=date(2026, 10, 29))
-    apartment = kit.apartment(start=START)
-    kit.tariff("2026-01-01", 0.6432, 15.62)
-    kit.meter(
-        apartment, "E-392", "electricity", [reading(START, 392000, opens=START)], display_choice=0
-    )
-    _close(kit)
-    assert kit.periods(apartment)[0]["closed_on"] == "2026-10-29"
-    assert _sent() == []
-    assert "period report held" in caplog.text and "water" in caplog.text
-
-
-def test_a_close_without_a_tariff_waits_for_the_tariff_then_reports_once(env, ddb):
-    later_prices = IntentResult(intent="set_tariffs", electricity_price=0.7, water_price=16)
-    kit = Kit([edits(("electricity_price", "0.6432"), ("water_price", "15.62")), later_prices])
-    _closable(kit, priced=False)
-    _close(kit)
-    assert _sent() == []
-    kit.say("חשמל 0.6432 מים 15.62")
-    kit.choose("confirm")
-    [message] = _messages()
-    assert "854.52" in _pdf_text(message)
-    kit.say("חשמל 0.7 מים 16")
-    kit.choose("confirm")
-    assert len(_sent()) == 1
-
-
-def test_a_close_chosen_before_the_missing_photo_sends_one_report_once_it_is_saved(env, ddb):
-    kit = Kit(today=date(2026, 10, 29))
-    _apartment(kit)
-    _close(kit)
-    assert _sent() == []
-    kit.send_photo(water(1230))
-    kit.choose("confirm")
-    assert kit.card() is None
-    [message] = _messages()
-    assert "854.52" in _pdf_text(message)
-
-
-def test_reclose_report_names_the_report_to_ignore(env, ddb):
-    """The earlier report carried the period's closing date, the latest of the meters' closing
-    readings, so that is the date to ignore even when the moved reading is an earlier one."""
-    kit = Kit(today=date(2026, 11, 4))
-    apartment = kit.apartment(start=START, closed_on="2026-10-31")
-    kit.tariff("2026-01-01", 0.6432, 15.62)
-    kit.period(apartment, "2026-11-01")
-    closing = {"opens": "2026-11-01", "closes": START}
-    kit.meter(
-        apartment,
-        "E-392",
-        "electricity",
-        [reading(START, 392000, opens=START), reading("2026-10-29", 392600, **closing)],
-        display_choice=0,
-    )
-    kit.meter(
-        apartment,
-        "W-1250",
-        "water",
-        [reading(START, 1200, opens=START), reading("2026-10-31", 1230, **closing)],
-    )
-    _confirm_electricity(kit, 392700)
-    assert kit.card()["kind"] == "propose_reclose"
-    kit.choose("reclose")
-    [message] = _messages()
-    assert "יש להתעלם מהדוח מיום 31/10/2026" in _body(message)
-    [note] = [line for line in _pdf_text(message).splitlines() if "להתעלם" in line]
-    assert "31/10/2026" in note
-
-
-def test_failed_send_is_logged_without_failing_the_turn(env, ddb, caplog):
+def test_the_report_shows_each_allowance_and_the_rounded_amount(env, ddb):
     kit = Kit()
-    _closable(kit)
-    boto3.client("ses", region_name=REGION).delete_identity(Identity=SES_SENDER)
-    result = _close(kit)
-    assert kit.periods(kit.store.apartments(ACCOUNT)[0])[0]["closed_on"] == "2026-10-29"
-    assert result.replies
+    apartment = _apartment(kit)
+    kit.store.update_apartment(ACCOUNT, apartment["id"], prepaid_electricity=100, prepaid_water=150)
+    _bill(kit)
+    [bill] = _bills(kit)
+    [message] = _messages()
+    text = _pdf_text(message)
+    for label in texts.REPORT_PREPAID_ROWS:
+        assert label in text
+    for bill_line in bill["meters"]:
+        assert f"{bill_line['allowance']:,.2f}" in text
+    assert f"{bill['due']:,.2f}" in text
+    assert "לתשלום" in text
+    assert f"{bill['to_pay']:,}" in text
+    assert texts.bill_to_pay_line(bill["due"], bill["to_pay"]) in _body(message)
+
+
+def test_a_report_with_no_prepaid_has_no_allowance_rows(env, ddb):
+    kit = Kit()
+    _apartment(kit)
+    _bill(kit)
+    [message] = _messages()
+    text = _pdf_text(message)
+    assert all(label not in text for label in texts.REPORT_PREPAID_ROWS)
+    assert "850 :לתשלום" in text
+    assert texts.bill_to_pay_line(854.52, 850) in _body(message)
+
+
+def test_a_tariff_change_inside_the_stretch_is_named(env, ddb):
+    kit = Kit()
+    _apartment(kit)
+    kit.tariff("2026-10-01", 0.7, 16)
+    _bill(kit, meter_types=["water"])
+    [message] = _messages()
+    assert texts.tariff_changed_note("water") in _pdf_text(message)
+
+
+def test_an_unpriced_bill_is_held_with_what_it_lacks(env, ddb, caplog):
+    kit = Kit()
+    _apartment(kit, priced=False)
+    result = _bill(kit, meter_types=["water"])
     assert _sent() == []
-    assert "sending a period report failed" in caplog.text
+    gaps = [texts.report_gap("water")]
+    held = texts.report_held("הגפן 7", "עורף", date(2026, 9, 1), date(2026, 10, 28), gaps)
+    assert held in [r.text for r in result.replies]
+    assert "bill report held" in caplog.text
 
 
 def test_a_sent_report_adds_a_line_naming_the_address(env, ddb):
     kit = Kit()
-    _closable(kit)
-    result = _close(kit)
-    assert result.replies[-1].text == texts.report_sent("הגפן 7", "עורף", date(2026, 9, 1), ACCOUNT)
+    _apartment(kit)
+    result = _bill(kit)
+    assert result.replies[-1].text == texts.report_sent(*SPAN, ACCOUNT)
 
 
-def test_each_report_line_names_the_property_and_the_apartment(env, ddb):
+def test_failed_send_is_logged_without_failing_the_turn(env, ddb, caplog):
     kit = Kit()
-    _closable(kit)
-    ses = boto3.client("ses", region_name=REGION)
-    ses.delete_identity(Identity=SES_SENDER)
-    failed = _close(kit).replies[-1].text
-    assert failed.startswith("שליחת דוח התקופה של הגפן 7 / עורף מ־01/09/2026 נכשלה.")
-    assert f"לבדוק שהכתובת {ACCOUNT} אומתה" in failed
-    ses.verify_email_identity(EmailAddress=SES_SENDER)
-    kit.today = date(2026, 10, 30)
-    messages, _ = kit.engine.load(kit.user)
-    assert f"דוח התקופה של הגפן 7 / עורף מ־01/09/2026 נשלח במייל ל־{ACCOUNT}." in [
-        m["text"] for m in messages
-    ]
-
-
-def test_a_held_report_line_names_the_property_and_the_apartment(env, ddb):
-    kit = Kit(today=date(2026, 10, 29))
-    apartment = kit.apartment(start=START)
-    kit.tariff("2026-01-01", 0.6432, 15.62)
-    kit.meter(
-        apartment, "E-392", "electricity", [reading(START, 392000, opens=START)], display_choice=0
-    )
-    held = _close(kit).replies[-1].text
-    assert held.startswith("דוח התקופה של הגפן 7 / עורף מ־01/09/2026 יישלח כשיושלם:")
-
-
-def test_a_held_report_adds_a_line_naming_what_the_bill_lacks(env, ddb):
-    kit = Kit(today=date(2026, 10, 29))
-    apartment = kit.apartment(start=START)
-    kit.tariff("2026-01-01", 0.6432, 15.62)
-    kit.meter(
-        apartment, "E-392", "electricity", [reading(START, 392000, opens=START)], display_choice=0
-    )
-    result = _close(kit)
-    gap = texts.report_gap("no_meter", "water")
-    assert texts.report_held("הגפן 7", "עורף", date(2026, 9, 1), [gap]) in [
-        r.text for r in result.replies
-    ]
+    _apartment(kit)
+    boto3.client("ses", region_name=REGION).delete_identity(Identity=SES_SENDER)
+    result = _bill(kit)
+    [bill] = _bills(kit)
+    assert bill["report_failed"] is True and bill["report_sent_at"] is None
+    assert result.replies[-1].text == texts.report_failed(*SPAN, ACCOUNT)
+    assert _sent() == []
+    assert "sending a bill report failed" in caplog.text
 
 
 def test_a_failed_report_reaches_both_chats_and_goes_out_on_the_next_days_load(env, ddb):
     helper = User(email="helper@x.com", account=ACCOUNT, role=DELEGATE)
     kit = Kit(user=helper)
-    _closable(kit)
+    _apartment(kit)
     ses = boto3.client("ses", region_name=REGION)
     ses.delete_identity(Identity=SES_SENDER)
-    result = _close(kit)
-    failed = texts.report_failed("הגפן 7", "עורף", date(2026, 9, 1), ACCOUNT)
+    result = _bill(kit)
+    failed = texts.report_failed(*SPAN, ACCOUNT)
     assert result.replies[-1].text == failed
     owner = [m["text"] for m in kit.store.messages(ACCOUNT, "2026-10-29")]
     assert failed in owner
     ses.verify_email_identity(EmailAddress=SES_SENDER)
     kit.today = date(2026, 10, 30)
     messages, _ = kit.engine.load(helper)
-    assert texts.report_sent("הגפן 7", "עורף", date(2026, 9, 1), ACCOUNT) in [
-        m["text"] for m in messages
-    ]
+    assert texts.report_sent(*SPAN, ACCOUNT) in [m["text"] for m in messages]
     assert len(_sent()) == 1
-    assert "report_failed" not in kit.periods(kit.store.apartments(ACCOUNT)[0])[0]
+    assert "report_failed" not in _bills(kit)[0]
     kit.engine.load(helper, "2026-10-30")
     assert len(_sent()) == 1
 
@@ -291,12 +219,12 @@ VERIFIED_NOW = "אימתתי את כתובת המייל שלי."
 
 
 def _failed_report(kit):
-    """Closes a period while SES refuses the send, then lets SES accept it again; the owner's
+    """Saves a bill while SES refuses the send, then lets SES accept it again; the owner's
     address is verified only when the test says so."""
-    _closable(kit)
+    _apartment(kit)
     ses = boto3.client("ses", region_name=REGION)
     ses.delete_identity(Identity=SES_SENDER)
-    _close(kit)
+    _bill(kit)
     ses.verify_email_identity(EmailAddress=SES_SENDER)
     return ses
 
@@ -307,10 +235,9 @@ def test_a_message_that_the_address_is_verified_sends_the_failed_report_at_once(
     ses.verify_email_identity(EmailAddress=ACCOUNT)
     kit.model.queue(RESEND)
     result = kit.say(VERIFIED_NOW)
-    sent = texts.report_sent("הגפן 7", "עורף", date(2026, 9, 1), ACCOUNT)
-    assert [r.text for r in result.replies] == [sent]
+    assert [r.text for r in result.replies] == [texts.report_sent(*SPAN, ACCOUNT)]
     assert len(_sent()) == 1
-    assert "report_failed" not in kit.periods(kit.store.apartments(ACCOUNT)[0])[0]
+    assert "report_failed" not in _bills(kit)[0]
 
 
 def test_asking_to_resend_with_the_address_still_unverified_names_it_and_sends_nothing(env, ddb):
@@ -320,7 +247,7 @@ def test_asking_to_resend_with_the_address_still_unverified_names_it_and_sends_n
     result = kit.say(VERIFIED_NOW)
     assert [r.text for r in result.replies] == [texts.address_unverified(ACCOUNT)]
     assert _sent() == []
-    assert "report_failed" in kit.periods(kit.store.apartments(ACCOUNT)[0])[0]
+    assert _bills(kit)[0]["report_failed"] is True
 
 
 def test_asking_to_resend_with_no_failed_report_says_there_is_nothing_to_send(env, ddb):
@@ -337,6 +264,16 @@ def test_asking_to_resend_while_a_card_is_shown_answers_and_shows_the_card_again
     card = kit.card()
     kit.model.queue(RESEND)
     result = kit.say(VERIFIED_NOW)
-    assert result.replies[0].text == texts.report_sent("הגפן 7", "עורף", date(2026, 9, 1), ACCOUNT)
+    assert result.replies[0].text == texts.report_sent(*SPAN, ACCOUNT)
     assert result.replies[-1].card == card
     assert len(_sent()) == 1
+
+
+def test_a_struck_amount_leaves_its_separators_bare_so_its_digits_stay_in_order():
+    """A stroke after "." or "," makes the separator no longer one between two digits, so a
+    right-to-left line splits the number and swaps its halves (384.43 read as 43.384)."""
+    struck = texts.struck("1,384.43 ₪")
+    assert struck.replace("̶", "") == "1,384.43 ₪"
+    for separator in ",.":
+        assert f"{separator}̶" not in struck
+    assert struck.count("̶") == len("1384.43 ₪".replace(".", ""))

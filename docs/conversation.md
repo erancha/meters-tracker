@@ -2,10 +2,12 @@
 
 This document details the conversation engine that
 [Architecture](architecture.md#the-conversation-engine) summarizes: what each flow does with a
-meter photo, a typed edit, a correction of a saved record and a message it cannot act on. The
+meter photo, a bill request, a typed edit, a correction of a saved record and a message it cannot
+act on. The
 checks, values and lifecycles those flows apply are in [Domain rules](domain-rules.md).
 
-**Contents:** [A meter photo](#a-meter-photo) · [Typed edits on a card](#typed-edits-on-a-card) ·
+**Contents:** [A meter photo](#a-meter-photo) · [A bill](#a-bill) ·
+[Typed edits on a card](#typed-edits-on-a-card) ·
 [Corrections of saved records](#corrections-of-saved-records) ·
 [Replies that ask back](#replies-that-ask-back)
 
@@ -14,13 +16,16 @@ checks, values and lifecycles those flows apply are in [Domain rules](domain-rul
 Each photo is its own turn. The model returns the meter type, the serial with whether any of its
 digits is uncertain, every counter value it sees with its position on the display (`top` and
 `bottom` on a two-number electricity display, in whole kWh without the tenths digit the display
-ends in, `single` on a water counter), whether any digit is unreadable, and the text handwritten
-beside the meter as written, read in the direction it is written (often sideways), or none when it
-cannot be read; owners write the apartment's name there, and on an electricity meter that label is
-the serial the photo goes by, so a photo of one with no label is unreadable, and its card asks for
-the label to be typed or photographed. A note sent with the photo that names a date sets the
-reading date; otherwise the reading is dated the day the photo was sent, which a retry on a later
-day keeps.
+ends in, `single` on a water counter), whether any digit is unreadable, and the label the owner
+added beside the meter as written (handwritten text first, else a sticker or text typed onto the
+photo, never the maker's brand or markings), read in the direction it is written (often
+sideways), or none when it cannot be read; owners write the apartment's name there, and on an
+electricity meter that label is the serial the photo goes by, so a photo of one with no label is
+unreadable, and its card asks for the label to be typed or photographed. A note sent with the
+photo that names a date sets the reading date; otherwise the reading is dated the day the photo
+was sent, which a retry on a later day keeps. Such a card marks the date as the day the photo was
+sent and says a photo taken on another day takes its date typed, since an old photo sent today
+would otherwise be saved as today's reading.
 
 - **Statement.** A photo with no known meter type and no serial is read again as a previous
   statement; a statement becomes a tariffs card (see [Tariffs](domain-rules.md#tariffs)), dated
@@ -52,31 +57,28 @@ day keeps.
   the apartment, existing or new by name. A serial read with an uncertain digit is named as
   uncertain on the property question, and a typed serial settles the doubt. An answer naming
   both ("לאונר 18, דירה קדמית") skips the apartment question; a property or apartment name typed
-  on a later question corrects the one given, forgets the period answered for it, and the flow
-  resumes from the corrected name. An apartment with no open period also asks for the period's
-  start (buttons for today and for the first of next month, which is left out on the first of a
-  month; a typed date also answers) and length (default `default_period_months`, or the
-  apartment's own length when it exists). A new period that starts before the photo's date dates
-  the opening reading at the start, since the photo then stands for the meter on that day; a
-  later start keeps the photo's date, and a date equal to the start shows once, on the opening
-  line. The questions offer the existing names as buttons; the apartment question also offers
+  on a later question corrects the one given, and the flow resumes from the corrected name. A new
+  apartment also asks every how many months the owner usually bills it, its hint
+  ([Bill lifecycle](domain-rules.md#bill-lifecycle)): buttons for one to three months with
+  `default_hint_months` marked, or a typed number. The questions offer the existing names as
+  buttons; the apartment question also offers
   the handwritten label as a new apartment's name, highlighted, unless it already names one of
   the property's apartments. A typed name that is not an existing one but is a prefix of one, or
   within two single-letter edits of one, asks whether that name was meant; a name chosen as new, by
-  that question or by the label's button, is not asked about. A reading dated after the last day of
-  the period it would open is refused on the summary, which asks for its date. A reading dated
-  inside a closed period, before its close, stands for the meter on the next period until a later
-  reading of the meter inside the closed period arrives; that reading's save flags the meter's
-  readings from the period dates as the close would have, so the closed period gets the meter's
-  opening and closing readings and is marked for its report. The final card shows everything that
-  will be created; on confirmation the property, apartment and period are created as needed, the
-  meter is saved, and its reading becomes the period's opening reading. A live meter of the same
-  type in that apartment is retired, dated the new reading's date; each keeps its own consumption.
+  that question or by the label's button, is not asked about. The final card shows everything
+  that will be created; on confirmation the property and apartment are created as needed, the
+  meter is saved, and its reading becomes the meter's billing start. A live meter of the same type
+  in that apartment is retired, dated the new reading's date; it keeps its own readings and its
+  billing start, so its last unbilled stretch is billed with the apartment's next bill, as a line
+  beside its successor's.
   When another photo of the same serial was linked while this one waited, it shows next as an
   ordinary reading card for that meter.
 - **Known serial.** The card proposes the reading; the user confirms, picks the other number,
   or types a corrected value, a date, or a cancel. Cards carry no reject button: corrections and
-  cancels are typed.
+  cancels are typed. On confirmation the checks of
+  [Checks before a reading is saved](domain-rules.md#checks-before-a-reading-is-saved) run, the
+  last of which may suggest a bill. A typed yes on the suggestion makes the bill, and on a "did
+  you mean" card takes the match; on any other card with no confirm button it answers nothing.
 - **Corrected serial.** A typed serial, whole or as a few corrected digits, replaces the one the
   model read on any card of the photo. The photo then goes to that serial's meter: a reading
   card for a known meter, the link questions for a new one.
@@ -92,6 +94,50 @@ day keeps.
   replacing duplicate reading whose new photo was read right removes the keys and the model from
   the replaced row.
 
+## A bill
+
+The bill flow (`src/common/flows/bill.py`) turns a typed request, or the bill option of a reading's
+suggestion, into one summary card, and writes nothing before that card is confirmed. The rules it
+applies, from where each meter starts to what a save writes, are in
+[Bill lifecycle](domain-rules.md#bill-lifecycle). Its cards, each for the first meter that needs
+one, then the summary:
+
+- **End between two readings.** A requested end date with a reading on each side of it asks which
+  to end at, with a button for each date.
+- **No newer reading.** A meter with nothing after its billing start asks for a newer reading, with
+  one button, none, which leaves the meter out. A photo sent meanwhile, or a typed value, shows its
+  own reading card first; the bill card is set aside and comes back once a reading of the
+  apartment is saved, at the step the records then lead to.
+- **Summary.** Each meter's figures, the total and the meters left out, with confirm. A typed date
+  moves every included meter's end; a typed bill request on the card keeps only the meter types it
+  names ("בלי חשמל") or moves one type's end ("מים עד 1/11"). A cancel drops the card.
+- **Cancel the latest bill.** A typed `cancel_bill` names an apartment; the card shows that
+  apartment's latest bill and offers confirm.
+- **List the readings.** A typed `list_readings` names a place and meter types, either optional;
+  the model resolves the place with `find_records` to its recorded name: an apartment,
+  "property / apartment", or a property for all its apartments. The reply, rendered by
+  `src/common/listing.py`, lists each apartment's meters and their readings newest first.
+- **A follow-up.** A request (`bill`, `cancel_bill`, `update_bill`, `list_readings`) keeps its
+  classification on its message; a vacancy, which writes with no card, is never followed. The next
+  typed message of the same day, with no card waiting, is classified with that request's text and
+  arguments, so a message that only narrows it ("רק בדירה הקדמית", "ובלי מים") repeats it with the
+  change; any other message ignores it.
+- **Which apartment.** A request whose apartment name records none or several (`bill`,
+  `cancel_bill`, `update_bill`, `vacant`, `list_readings`) shows a card asking which, with a
+  button per candidate place, and "כל הדירות" for the readings list
+  (`src/common/flows/place_question.py`). The card holds the request: a tap or a typed name
+  completes it, and a name that names no candidate asks again. Like the field question, it comes
+  first in the queue and a newer card drops it.
+- **Update the latest bill.** A typed `update_bill` names an apartment and, optionally, meter
+  types; the card shows, for the latest bill of each named type, every price, allowance and
+  amount to pay that the current tariffs and prepaid amounts change, and offers confirm. With
+  nothing to change, a reply says so and no card shows.
+
+A card is for the billing starts it was computed from: refreshed before every answer, it is dropped
+with a reason once another bill has moved one of its meters' billing starts, and a cancel card once
+its bill is gone or is no longer the latest for one of its meters. A typed `vacant` request writes
+the vacant mark at once, with no card.
+
 ## Typed edits on a card
 
 A waiting card is a form, and a typed answer to a question card is an edit of its empty field. An
@@ -101,14 +147,13 @@ edit may change any field of the card at any step, and the card the flow then ar
   while the serial is what is unreadable, else the value.
 - **Reading card and its checks.** The value, date and serial. A bare input fills the value.
 - **Link questions and summary.** The value, date, serial, meter type, property and apartment,
-  plus the period's start and length while the link creates the period. A bare input fills the
-  asked field, and the value on the summary. On the period question a date is the period's start.
-- **Period change card.** The start and the length of a period opening on a vacant apartment. A
-  bare input fills the start.
+  plus the hint while the link creates the apartment. A bare input fills the asked field, and the
+  value on the summary.
+- **Bill cards.** The summary and the end question take a date, which moves the end of every
+  included meter; the newer-reading question takes a value, which becomes that meter's reading
+  card. A bare input fills the date, or the value on the newer-reading question.
 - **Tariffs card.** Both prices and the effective date. A bare number fills nothing, since it
   could be either price.
-- **Close card.** It lists saved readings, each under its record's id, so a change to one is a
-  correction of that record. Once it is confirmed, the close card shows the current readings.
 - **Current records.** A waiting card is built again from the saved records each time it is about
   to be shown, after any turn and on each load of the chat, so a correction by anyone shows on it
   at once. A card that now reads differently is shown anew; one whose records are gone is dropped,
@@ -120,19 +165,24 @@ edit may change any field of the card at any step, and the card the flow then ar
   quotes, geresh and case, with a slash, hyphen or punctuation mark splitting words as a space
   does; a property matches on its own name too. A match brings its property, its meters of the
   named type with their latest `correction_recent_readings` readings and every reading of the
-  named date, and its periods; no name brings every property, apartment and meter without
-  readings; every answer carries the reading saved last, which an undo names; tariffs and
-  delegates come when asked. A name that matches nothing answers with every apartment's name,
-  so the model can look again. A record from any day can be corrected from today's chat.
+  named date; no name brings every property, apartment and meter without readings; every answer
+  carries the reading saved last, which an undo names; tariffs and delegates come when asked. A
+  name that matches nothing answers with every apartment's name, so the model can look again. A
+  record from any day can be corrected from today's chat.
 - **A card behind the first.** The classifier gets every waiting card with its fields, so an edit
   may name a card further back in the queue. That card takes the edit and is shown; the first card
   stays in front.
-- **A dropped photo.** The classifier also gets the user's latest `correction_dropped_photos`
-  photos the app did not keep: cancelled, not a meter, a retired serial, or read as a statement.
-  Only a photo of this account that no saved reading (its own or a failed photo), tariff or
-  waiting meter card holds is listed, so a photo is never counted twice; an edit naming any other
-  is refused with what to do instead. A waiting statement card leaves the queue when its photo is
-  reopened as a meter's. An edit naming a listed one reads the stored photo again,
+- **The record a card asks about.** A card that asks about a saved reading (the same-day,
+  lower-reading and jump cards) gives the classifier that reading's id with its text and on its
+  line among the waiting cards, so "the previous reading" or "the existing one" in a message
+  corrects that reading with no lookup.
+- **A dropped photo.** The classifier also gets the photos the app did not keep (cancelled, not a
+  meter, a retired serial, or read as a statement) that the user sent in the last
+  `correction_dropped_photo_days` days, today included, since an older one is rarely the photo a
+  message means. Only a photo of this account that no saved reading (its own or a failed photo),
+  tariff or waiting meter card holds is listed, so a photo is never counted twice; an edit naming
+  any other is refused with what to do instead. A waiting statement card leaves the queue when
+  its photo is reopened as a meter's. An edit naming a listed one reads the stored photo again,
   dated the day it was sent, applies its typed value, date, serial or meter type, and routes it as
   a new photo. A typed kind forces the reading: a statement becomes a tariffs card; a meter is
   never dropped as no meter, so a type the model cannot tell is asked for. A photo the model read
@@ -153,74 +203,70 @@ edit may change any field of the card at any step, and the card the flow then ar
 
 ## Corrections of saved records
 
-A known meter's type and place and an open period are saved records, so no card edits them. A
-change to any saved record (a property, apartment, meter, reading, period, tariff or delegate's
+A known meter's type and place are saved records, so no card edits them. A change to any saved
+record (a property, an apartment or its hint, a meter, a reading, a tariff or a delegate's
 address) is planned on a copy of the account and shown on one correction card, ahead of any
 waiting card. The card lists each changed field as its new value in place of the old one, every
-record the change removes or reopens, and every meter's figures (consumption and charge) in
-every period of its apartment that differ, closed periods included. Nothing is written until
-the card is confirmed, and then every row is written in one transaction; a correction touching
-more rows than that holds is refused. Confirming plans again from the current records: when the
-card would say something else it is shown again and nothing is written. A correction never sends
-a report. A new correction replaces one still waiting, so only the latest can be confirmed; a
-message giving another value for what the card shows ("לא, 845") is such a new correction.
+record the change removes, and every meter's figures (units and charge) that differ: each line
+of each bill, and each meter's unbilled stretch. Nothing is written until the card is confirmed,
+and then every row is written in one transaction; a correction touching more rows than that holds
+is refused. Confirming plans again from the current records: when the card would say something
+else it is shown again and nothing is written. A correction that changes a bill's figures sends
+its corrected report ([Bill report](domain-rules.md#bill-report)). A new correction replaces one
+still waiting, so only the latest can be confirmed; a message giving another value for what the
+card shows ("לא, 845") is such a new correction.
+
+A bill names its start and end readings by key and meter, so while it stands those readings and
+its meters keep both. Every refusal that protects a bill names it, by apartment and dates, and
+says to cancel it first.
 
 - **Warn or refuse.** A value out of order with its neighbours is a warning on the card, since
-  fixing two wrong readings passes through that state. A refusal shows no confirmation and names
-  the reason and what to do instead: two readings of a meter on one day, overlapping periods, a
-  closing reading before its opening reading, two live meters of one type in an apartment, two
-  tariffs of one date, a repeated name in one property or account, two open periods in an
-  apartment, readings no period of a meter's new apartment covers. Whatever the operation,
-  the result is also checked as a whole: a reading counted in a period before the change and not
-  deleted by it is still counted after; a live meter that opens a closed period also closes it;
-  every period flag names a period of the reading's own apartment. Periods overlap when one
-  starts before the one before it closed: a period may start on its neighbour's closing day,
-  since one closing reading can stand for both.
-- **A reading's value, date or reset.** The meter's figures in each period it counts in are
-  recomputed. A date that crosses a period moves the reading's flags with it. A reading counted in
-  a period after its opening reading may not be dated before the period's start: a date change
-  that leaves one so flags the meter's readings again from the period dates, and a result that
-  still holds one is refused.
-- **A reading on another meter.** It moves with its flags rebuilt against the target meter's
-  periods; moving a meter's last reading follows the rule of deleting it.
-- **Delete a reading.** An opening flag passes to the meter's next reading in that period. A
-  closing flag passes to the previous reading after the opening; with none, the period reopens. A
-  row that closes one period and opens the next gives both flags to the previous reading after the
-  opening, as a close does; with none, the period reopens. A reset flag passes to the next reading.
+  fixing two wrong readings passes through that state, and so is a reading the change makes late,
+  named with the end of the bill that covers its date. A refusal shows no confirmation and names
+  the reason and what to do instead: two readings of a meter on one day, two live meters of one
+  type in an apartment, two tariffs of one date, a repeated name in one property or account, a
+  billed meter deleted, merged into another or moved to another apartment, a bill's start or end
+  reading gone, and a bill line whose value would run back with no reset, named by the two
+  readings where it falls.
+- **A reading's value or reset.** In a billed stretch, its start and end readings included, the
+  bill's line is recomputed at the price it was billed at; in the unbilled stretch, the meter's
+  figures since its billing start are. A late reading counts in neither.
+- **A reading's date.** A bill's start or end reading cannot be re-dated. A reading counted inside a
+  bill's stretch may be re-dated within that stretch, and the bill recomputes; re-dated out of it, a
+  reading that carries a reset is refused, and any other becomes late when its meter has a bill and
+  the new date is on or before the billing start, and counts again when it is after. On a meter
+  never billed, no date makes a reading late.
+- **A reading on another meter.** A bill's start or end reading cannot move, and neither can a
+  reset a bill counts. Any other reading moves, late on the target meter when that meter has a
+  bill and the reading is dated on or before its billing start; moving a meter's last reading
+  follows the rule of deleting it.
+- **Delete a reading.** A bill's start or end reading cannot be deleted. A counted reset passes to
+  the meter's next reading, whose count would otherwise run back across it; a late reading's reset
+  passes nowhere.
 - **A meter's last reading.** Deleting it deletes the meter too, which undoes its link. A
-  replacement the link caused is undone, so the replaced meter is live again with its readings
-  rebuilt against the apartment's periods. A period, apartment or property left empty that was
-  created for the link goes too. The card lists each.
+  replacement the link caused is undone, so the replaced meter is live again. An apartment or
+  property left empty goes too. The card lists each.
 - **A meter's serial.** The meter keeps every former serial, so a card holding an old serial still
-  finds its meter. A serial another meter holds merges the two: allowed for the same type and
-  apartment, the readings join and the other row goes; another type or apartment, or a same-day
-  clash, is refused.
-- **A meter's apartment.** Its readings' flags are rebuilt from the target apartment's periods by
-  date. With no target period covering its first reading, the source's periods are copied to the
-  target. A reading that would fall outside every target period is refused, naming its dates.
+  finds its meter, and its bill lines follow the new serial; a renamed meter's bill sends no new
+  report, since its figures are unchanged. A serial another meter holds merges the two: allowed
+  for the same type and apartment, the readings join (late by the kept meter's billing start) and
+  the other row goes; another type or apartment, a same-day clash, or a merge that takes a billed
+  meter away is refused.
+- **A meter's apartment.** A meter never billed moves; a billed one is refused, so a meter's bills
+  stay under the apartment a cancel reads them from.
 - **A meter's display.** It changes which number later photos read; the card lists the meter's
   past readings, each correctable by its value. A water meter, with one number, has no display.
-- **A meter's retirement.** A date retires the meter by hand; a blank brings a retired meter back,
-  with its readings rebuilt against the apartment's periods.
+- **A meter's retirement.** A date retires the meter by hand; a blank brings a retired meter back.
 - **Merge.** Apartments merge by moving every meter of the one that goes, then deleting it.
   Properties merge by moving every apartment of the one that goes, then deleting it.
-- **Delete a property or apartment.** Refused while it holds apartments or meters, naming them. A
-  period has no delete: a close is undone by reopening, a start by moving it.
-- **A period's start or length.** The readings that open or close it move with the start. An
-  apartment's length is also its open period's, so the next close carries it.
-- **Reopen a period.** A blank closing date clears it and every closing flag of the period, and
-  the next period merges back: its row goes and its readings count in the reopened period. It is
-  refused unless that next period is open or absent. A live meter with no opening in the reopened
-  period opens it on its latest reading inside it, or on the day before its start when the
-  previous period closed then. Any other closing date is refused, naming the closing reading's
-  date as the way to change it.
-- **Another closing reading.** The chosen reading takes both flags of its meter's closing reading
-  in the period, and the period's closing date and the next period's start follow it. It is
-  refused when the meter has no closing reading there, or when the chosen reading already opens or
-  closes another period.
-- **Vacate.** Adding one to a closed period removes the period after it, refused while that period
-  is closed or holds readings. Undoing one on a closed period with no later period opens the next.
-- **A tariff.** Its prices, its date and its deletion recompute every charge they reach.
+- **Delete a property or apartment.** Refused while it holds apartments or meters, naming them;
+  an apartment with no meter has no bill. A bill has no delete: it is cancelled
+  ([Bill lifecycle](domain-rules.md#bill-lifecycle)).
+- **An apartment's hint.** A number of months, 1 to 24; it changes when the app suggests a bill,
+  and no figure.
+- **A tariff.** Its prices, its date and its deletion recompute the charge of every unbilled
+  stretch they reach, and price a bill line that had no price; a priced bill line keeps the price
+  it was billed at.
 - **A delegate's address.** Owner only. The card says which address loses access and which gains
   it, and that the new address loses a waiting card it holds. An address that holds data or
   delegates for another owner is refused, on the card and again on confirmation, in one neutral

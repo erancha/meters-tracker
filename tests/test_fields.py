@@ -23,17 +23,18 @@ BY_KIND = {
     "whole": ("reading", "value"),
     "serial": ("reading", "serial"),
     "date": ("reading", "date"),
-    "months": ("period", "months"),
+    "months": ("apartment", "hint_months"),
     "name": ("property", "name"),
     "price": ("tariff", "electricity_price"),
     "meter_type": ("meter", "type"),
-    "flag": ("period", "vacant"),
+    "flag": ("reading", "resets"),
     "ref": ("card", "apartment"),
     "optional_date": ("meter", "retired_at"),
-    "future_date": ("period", "start"),
+    "future_date": ("tariff", "effective_date"),
     "display": ("meter", "display"),
     "email": ("delegate", "address"),
     "photo_kind": ("photo", "kind"),
+    "prepaid": ("apartment", "prepaid_electricity"),
 }
 
 
@@ -65,6 +66,8 @@ BY_KIND = {
         ("future_date", "2026-11-01", "2026-11-01"),
         ("photo_kind", "statement", "statement"),
         ("photo_kind", " meter ", "meter"),
+        ("prepaid", " 300 ", 300),
+        ("prepaid", "0", None),
     ],
 )
 def test_parse_valid(kind, raw, expected):
@@ -110,6 +113,10 @@ def test_parse_valid(kind, raw, expected):
         ("future_date", "soon"),
         ("photo_kind", "חשבון"),
         ("photo_kind", None),
+        ("prepaid", "-5"),
+        ("prepaid", "2.5"),
+        ("prepaid", "abc"),
+        ("prepaid", None),
     ],
 )
 def test_parse_invalid(kind, raw):
@@ -140,7 +147,6 @@ def test_every_field_has_texts():
         ("meter|SN-1", "meter", "SN-1", ("SN-1",)),
         ("reading|SN-1|2026-10-31#09:00:01", "reading", "SN-1|2026-10-31#09:00:01",
          ("SN-1", "2026-10-31#09:00:01")),
-        ("period|a1|2026-10-01", "period", "a1|2026-10-01", ("a1", "2026-10-01")),
         ("tariff|2026-10-01", "tariff", "2026-10-01", ("2026-10-01",)),
         ("photo|2026-10-31T10:00:00", "photo", "2026-10-31T10:00:00", ("2026-10-31T10:00:00",)),
     ],
@@ -151,7 +157,15 @@ def test_parse_target(raw, record, id_, parts):
 
 @pytest.mark.parametrize(
     "raw",
-    ["", "house|x", "property", "property|", "property|a|b", "reading|SN-1", "period|a1", "card|"],
+    [
+        "",
+        "house|x",
+        "property",
+        "property|",
+        "property|a|b",
+        "reading|SN-1",
+        "card|",
+    ],
 )
 def test_malformed_target_is_rejected(raw):
     with pytest.raises(UnknownTarget):
@@ -178,10 +192,10 @@ def test_unknown_field_is_rejected():
         field_for("card", "colour")
 
 
-def test_tomorrow_is_rejected_for_a_reading_and_accepted_for_a_period_start():
+def test_tomorrow_is_rejected_for_a_reading_and_accepted_for_a_tariff_date():
     with pytest.raises(InvalidValue):
         parse(FIELDS[("reading", "date")], "2026-11-02", TODAY)
-    assert parse(FIELDS[("period", "start")], "2026-11-02", TODAY) == "2026-11-02"
+    assert parse(FIELDS[("tariff", "effective_date")], "2026-11-02", TODAY) == "2026-11-02"
 
 
 # (record, field) -> (kind, key), pinned for every entry so a wrong kind fails the suite
@@ -192,8 +206,9 @@ EXPECTED_KINDS = {
     ("card", "meter_type"): ("meter_type", False),
     ("card", "property"): ("ref", False),
     ("card", "apartment"): ("ref", False),
-    ("card", "period_start"): ("future_date", False),
-    ("card", "months"): ("months", False),
+    ("card", "hint_months"): ("months", False),
+    ("card", "prepaid_electricity"): ("prepaid", False),
+    ("card", "prepaid_water"): ("prepaid", False),
     ("card", "electricity_price"): ("price", False),
     ("card", "water_price"): ("price", False),
     ("card", "effective_date"): ("future_date", False),
@@ -210,12 +225,9 @@ EXPECTED_KINDS = {
     ("property", "name"): ("name", False),
     ("apartment", "name"): ("name", False),
     ("apartment", "property"): ("ref", False),
-    ("apartment", "months"): ("months", False),
-    ("period", "start"): ("future_date", True),
-    ("period", "months"): ("months", False),
-    ("period", "closed_on"): ("optional_date", False),
-    ("period", "closing"): ("ref", False),
-    ("period", "vacant"): ("flag", False),
+    ("apartment", "hint_months"): ("months", False),
+    ("apartment", "prepaid_electricity"): ("prepaid", False),
+    ("apartment", "prepaid_water"): ("prepaid", False),
     ("tariff", "electricity_price"): ("price", False),
     ("tariff", "water_price"): ("price", False),
     ("tariff", "effective_date"): ("future_date", True),

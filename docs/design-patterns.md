@@ -30,7 +30,7 @@ Every query is read across all its pages through `paging.query_all`, except the 
 which asks for its latest 200 messages in one query: stopping at the first page would silently
 shorten a user's own records, which reads as content that was deleted. Every read, on every table,
 is strongly consistent, because a flow reads back within one turn what it has just written, such
-as the reading a summary reports or the flags a re-close moved.
+as the reading a summary reports or the `billed_to` a saved bill moved.
 
 ## One entry point, one dispatch
 
@@ -59,20 +59,21 @@ answers so far). The version grows each time the item shows a card, and every ca
 choice answers only the card the user saw. Before handling a choice the engine claims the item with
 a write that holds only while the version and status are unchanged, so of a double-click or two
 devices answering one card, one request proceeds and the other gets 409. The statuses are `reading`
-while the model reads the photo, `awaiting` while a card waits for the user, `parked` while a close
-waits for a meter's photo and shows no card, and `standby` while a request for tariffs waits without
-blocking the queue: its card shows only when no card awaits, and typed text with nothing awaiting
-reaches it only when it is prices, a cancel or a question; any other text is classified as a request
-as usual. The **snapshot** is the first awaiting item's card, a question then a correction ahead of
-the rest, else the oldest standby item's, plus the seqs of the queued items behind it; the client
-renders it and never orders the queue itself. A turn that ends the shown card and moves the queue to
-a card shown earlier records that card again as the turn's last reply; a shown card that an older
-photo's finished read only moved behind is not ended, so no card repeats and the card the next
-message answers is always the latest in the thread. A meter photo's card carries `photo`, the stored
-key of the photo it answers, so several photos sent at once each show beside their own reply. Every
-data write waits behind a confirmation card ([ADR 0005](adr/0005-code-led-conversation.md)). The
-flows are in [The conversation engine](conversation.md), the rules they enforce in
-[Domain rules](domain-rules.md).
+while the model reads the photo, `awaiting` while a card waits for the user, `parked` while a bill
+waits for a newer reading's photo and shows no card, and `standby` while a request for tariffs waits
+without blocking the queue: its card shows only when no card awaits, and typed text with nothing
+awaiting reaches it only when it is prices, a cancel or a question; any other text is classified as
+a request as usual. The **snapshot** is the first awaiting item's card, a question, then a place
+question, then a correction ahead of the rest, else the oldest standby item's, plus the seqs of the
+queued items behind it; the client renders it and never orders the queue itself. A turn that ends
+the shown card and moves the queue to a card shown earlier records that card again as the turn's
+last reply; a shown card that an older photo's finished read only moved behind is not ended, so no
+card repeats and the card the next message answers is always the latest in the thread. A meter
+photo's card carries `photo`, the stored key of the photo it answers, so several photos sent at once
+each show beside their own reply. Every data write waits behind a confirmation card ([ADR
+0005](adr/0005-code-led-conversation.md)), but for two one-step marks: a typed vacant request, and
+the "later" answer to a suggested bill. The flows are in [The conversation engine](conversation.md),
+the rules they enforce in [Domain rules](domain-rules.md).
 
 Every flow module offers the same interface (`flows/__init__.py`): `form` and `default_field` for
 the fields a typed edit may change, `edit` and
@@ -115,12 +116,12 @@ declared schema (the SDKs call this structured output): a meter reading (type, s
 values with their display position, unreadable digits, handwritten label), a previous statement's
 tariffs (whether the photo is a statement, the electricity and water prices, whether they include
 VAT), or one intent from a closed list — `confirm`, `reject`, `edit`, `choose_option`,
-`close_period`, `vacate`, `change_period`, `set_tariffs`, `explain`, `how_to`, `which`,
-`not_offered`, `unknown`, with the operations an `edit`, a `how_to` or a `which` names. A photo is
-read as a statement only when its meter read finds neither a meter type nor a serial. Each
-classification is sent with today's date, the pending card's text with its fields, the field it
-asked for again and its button labels, and the
-waiting cards and dropped photos, but no saved records. The model looks up the records a message
+`vacant`, `bill`, `cancel_bill`, `set_tariffs`, `resend_reports`, `explain`, `how_to`, `which`,
+`add_delegate`, `list_delegates`, `remove_delegate`, `not_offered`, `unknown`, with the operations
+an `edit`, a `how_to` or a `which` names. A photo is read as a statement only when its meter read
+finds neither a meter type nor a serial. Each classification is sent with today's date, the pending
+card's text with its fields, the field it asked for again and its button labels, and the waiting
+cards and dropped photos, but no saved records. The model looks up the records a message
 names with a `find_records` tool, offered by both the Claude and the OpenAI client, so it names an
 apartment or a record exactly as stored while a message that names none sends no records at all.
 The Lambda answers each lookup from the account it loaded for the turn (`account.lookup`); a
@@ -185,13 +186,14 @@ surface, the day panel included, is in [Feature overview](features.md).
 
 ## Conventions the whole backend keeps
 
-The Python side, both Lambda functions and the shared core behind them, keeps three conventions:
+The Python side, every Lambda function and the shared core behind them, keeps three conventions:
 
 - **Dates.** Every stored and shown date is a calendar date in Asia/Jerusalem
   (`src/common/dates.py`), and the engine takes "today" from an injected clock, so tests fix
   the day.
-- **Nothing runs on a clock.** The only time-driven behavior, the daily greeting, is computed
-  when the chat loads.
+- **One function runs on a clock.** The reminder Lambda wakes daily and acts on the month's
+  last day ([Workers](workers.md)); every other time-driven behavior, the daily greeting
+  included, is computed when the chat loads.
 - **Logging.** The api Lambda logs JSON at INFO: a line per request and a line per model call
   with its tokens and cost, which `aws-helper.sh --costs` sums ([Development](development.md#logs)).
 
@@ -208,5 +210,7 @@ build a fake `Api` (`frontend/src/testChat.tsx`).
 Missing keys, unknown ids and impossible states raise rather than resolving to a plausible
 default. The failures the app declares legal are handled where they occur and stay visible: a
 text or photo whose handling fails is marked `failed` on its message and answered with a 503, and
-a period report that cannot be sent is logged and marked on its period row, so the next day's
-first chat load sends it again.
+a bill report that cannot be sent is logged and marked on its bill row, so the next day's
+first chat load sends it again. A month-end reminder that fails for an owner is logged, the run
+goes on to the next owner, and the run then fails naming every account that failed
+([Workers](workers.md)).

@@ -1,20 +1,20 @@
 """New-meter flow: a photo of an unknown serial is linked to an apartment before its reading is
-saved as that meter's opening reading.
+saved as that meter's first reading, where its billing starts.
 
-Steps: property -> apartment -> period (only when the apartment has no open period) -> link.
-next_step derives the step from what is filled, so a typed answer and a correction are the same
-thing on any step: an edit of a field, then next_step. A property or apartment edit forgets the
-period answered for the earlier name, so a typo is fixed by typing the name again rather than by
-cancelling. The property and apartment questions offer the existing names as buttons; the
-apartment question also offers the label handwritten beside the meter as a new apartment's name.
-A new typed name close to an existing one first asks which was meant (property_near,
-apartment_near).
-A summary whose reading is dated after the period it would open ends offers no confirm and asks
-for the reading's date.
+Steps: property -> apartment -> hint (only for a new apartment) -> link. The hint question asks
+every how many months the owner usually bills the apartment, the length past which a meter's
+unbilled stretch suggests a bill; its buttons offer one to three months, with the configured default
+marked, and a typed number of months answers too. next_step derives the step from what is filled, so
+a typed answer and a correction are the same thing on any step: an edit of a field, then next_step,
+so a typo in a name is fixed by typing the name again rather than by cancelling. The property and
+apartment questions offer the existing names as buttons; the apartment question also offers the
+label handwritten beside the meter as a new apartment's name. A new typed name close to an existing
+one first asks which was meant (property_near, apartment_near). The summary card of a new apartment
+shows its hint and the configured monthly prepaid amounts, each of which a typed value changes.
 Nothing is written until the final confirm, or a number pressed on a two-number display; then
-the property, apartment and period are created as needed, the meter and its opening reading are
-saved, and a live meter of the same type in the apartment is retired as replaced on the
-reading's date. A serial that another photo linked or a correction made known while this item
+the property and apartment are created as needed, the meter and its first reading are saved,
+and a live meter of the same type in the apartment is retired as replaced on the reading's
+date. A serial that another photo linked or a correction made known while this item
 waited, or that a meter held before a correction renamed it, sends the item back to the meter
 photo flow as an ordinary reading of that meter: at its next answer, and for a correction by the
 same person as soon as it is saved. The names typed for a saved property or apartment follow that
@@ -22,14 +22,15 @@ record when a correction renames it.
 """
 
 from common import texts
-from common.dates import first_of_next_month, parse_iso
+from common.billing import apartment_meters
+from common.dates import parse_iso
+from common.fields import PREPAID_FIELDS
 from common.flows import (
     POSITIONS,
     Reply,
     apply_edits,
     ask,
     choose_position,
-    current_period,
     decide,
     display_choice,
     drop,
@@ -38,14 +39,12 @@ from common.flows import (
     make_card,
     meter_photo,
     not_understood,
-    put_period,
+    place,
     reading_default,
     reading_options,
     save_reading,
-    settle_back_dated,
     summary,
 )
-from common.periods import apartment_meters, covers, period_end
 
 KIND = "link_meter"
 DEFAULT_FIELDS = {
@@ -53,13 +52,13 @@ DEFAULT_FIELDS = {
     "property_near": "property",
     "apartment": "apartment",
     "apartment_near": "apartment",
-    "period": "period_start",
+    "hint": "hint_months",
     "link": "value",
 }
 
 
 def _link_text(d):
-    title, lines = texts.link_confirm(
+    return texts.link_confirm(
         d["meter_type"],
         d["serial"],
         d["property"],
@@ -69,36 +68,17 @@ def _link_text(d):
         d["value"],
         d["value_uncertain"],
         parse_iso(d["reading_date"]),
+        d["date_is_sent_day"],
         d["alternatives"],
         d["position"],
-        parse_iso(d["period_start"]),
-        d["months"],
+        d["hint_months"] if d["apartment_new"] else None,
+        d["prepaid"] if d["apartment_new"] else None,
         d["replaced_serial"],
     )
-    if _after_period(d):
-        lines.append(texts.reading_after_period(_period_end(d)))
-    elif d["closed_start"] is not None:
-        lines.append(texts.reading_in_closed_period(parse_iso(d["closed_start"])))
-    return title, lines
 
 
-def _period_end(d):
-    return period_end({"start": d["period_start"], "months": d["months"]})
-
-
-def _after_period(d) -> bool:
-    """True when the reading is dated after the last day of the period it would open, which no
-    reading may open; the card then asks for the reading's date."""
-    return parse_iso(d["reading_date"]) > _period_end(d)
-
-
-def _link_options(d) -> list[str]:
-    return [] if _after_period(d) else reading_options(d)
-
-
-# The period-start options in the order the card offers them. A stored map comes back with its
-# keys in an order of the store's own, so no card reads its order from one.
-START_OPTIONS = tuple(texts.START_LABELS)
+# Option id -> the hint in months its button answers with, in the order the card offers them.
+HINT_OPTIONS = {f"hint_{months}": months for months in (1, 2, 3)}
 
 NEAR_OPTIONS = ["near_match", "near_new"]
 # A typed name this many letters from an existing one is taken for a slip of that one.
@@ -149,11 +129,11 @@ STEPS = {
         lambda d: list(_apartment_options(d)),
     ),
     "apartment_near": (_near_text, lambda d: NEAR_OPTIONS),
-    "period": (
-        lambda d: texts.link_period(d["apartment"], d["property"], d["months"]),
-        lambda d: [option for option in START_OPTIONS if option in d["starts"]],
+    "hint": (
+        lambda d: texts.link_hint(d["apartment"], d["property"]),
+        lambda d: list(HINT_OPTIONS),
     ),
-    "link": (_link_text, _link_options),
+    "link": (_link_text, reading_options),
 }
 
 
@@ -161,9 +141,10 @@ def card(item) -> dict:
     data, step = item["data"], item["step"]
     kind = "replaced" if step == "link" and data["replaced_serial"] is not None else step
     text, options = STEPS[step]
-    default = reading_default(data) if step == "link" and not _after_period(data) else None
-    if step == "period":
-        labels = texts.start_labels(data["starts"])
+    default = reading_default(data) if step == "link" else None
+    if step == "hint":
+        labels = {option: texts.every_months(months) for option, months in HINT_OPTIONS.items()}
+        default = f"hint_{data['default_hint']}"
     elif step == "property":
         labels = _name_options(data)
     elif step == "apartment":
@@ -177,13 +158,14 @@ def card(item) -> dict:
         default = "near_match"
     else:
         labels = None
-    return make_card(item, kind, text(data), options(data), labels, default)
+    # "Did you mean X?" is the only question here whose yes is one button.
+    yes = "near_match" if step in ("property_near", "apartment_near") else None
+    return make_card(item, kind, text(data), options(data), labels, default, yes=yes)
 
 
 def form(item) -> dict:
-    """The place, the photo's fields and the period. The place comes first because a new place
-    forgets the period, and the date before the start because the start may move it. The period's
-    are fields only while the link creates the period; an open one is a saved record."""
+    """The place and the photo's fields, then the hint while the link creates the apartment; an
+    existing apartment's hint is a saved record."""
     data = item["data"]
     fields = {
         "property": data["property"],
@@ -193,42 +175,31 @@ def form(item) -> dict:
         "serial": data["serial"],
         "meter_type": data["meter_type"],
     }
-    if data["period_new"]:
-        fields.update(period_start=data["period_start"], months=data["months"])
+    if data["apartment_new"]:
+        fields["hint_months"] = data["hint_months"]
+        fields.update({PREPAID_FIELDS[t]: data["prepaid"][t] for t in PREPAID_FIELDS})
     return fields
 
 
 def default_field(item) -> str:
-    if item["step"] == "link" and _after_period(item["data"]):
-        return "date"
     return DEFAULT_FIELDS[item["step"]]
 
 
 def edit(engine, user, item, field, value):
-    """The period question asks for a date, so a date named there is its answer, not the
-    reading's own. Naming the property or apartment the card already holds changes nothing."""
     data = item["data"]
-    if field in ("property", "apartment"):
-        if data[field] == value:
-            return
-        if data["apartment"] is not None:
-            _forget_period(data)
+    prepaid_types = {name: meter_type for meter_type, name in PREPAID_FIELDS.items()}
+    if field in ("property", "apartment", "hint_months"):
         data[field] = value
-    elif field == "period_start" or (field == "date" and item["step"] == "period"):
-        _start_period(data, value)
-    elif field == "months":
-        data["months"] = value
+    elif field in prepaid_types:
+        data["prepaid"][prepaid_types[field]] = value
     else:
         edit_read(data, field, value)
-        if field == "date":
-            data["photo_date"] = value
 
 
 def refresh(engine, user, item):
     data = item["data"]
     if known_meter(engine, user, data) is not None:
         item.update(kind=meter_photo.KIND, step="reading")
-        _date_at_photo(data)
         meter_photo.refresh(engine, user, item)
         return
     _follow_renames(engine, user, data)
@@ -248,19 +219,19 @@ def _follow_renames(engine, user, data):
 
 def take_over(engine, user, item):
     """Turns a photo's card into a link's, for a meter a correction deleted while it waited."""
-    _begin(item)
+    _begin(engine, item)
     refresh(engine, user, item)
 
 
 def start(engine, user, item) -> list[Reply]:
-    _begin(item)
+    _begin(engine, item)
     return next_step(engine, user, item)
 
 
-def _begin(item):
+def _begin(engine, item):
+    """default_hint is the hint the hint question marks as the usual answer."""
     item["kind"] = KIND
     item["data"].update(
-        photo_date=item["data"]["reading_date"],
         property=None,
         property_new=True,
         property_id=None,
@@ -269,11 +240,9 @@ def _begin(item):
         apartment_new=True,
         apartment_id=None,
         replaced_serial=None,
-        starts={},
-        period_start=None,
-        months=None,
-        period_new=True,
-        closed_start=None,
+        hint_months=None,
+        default_hint=engine.config["default_hint_months"],
+        prepaid=dict(engine.config["prepaid_defaults"]),
         near=None,
         accepted_new=[],
     )
@@ -286,7 +255,6 @@ def next_step(engine, user, item) -> list[Reply]:
     data = item["data"]
     if known_meter(engine, user, data) is not None:
         item["kind"] = meter_photo.KIND
-        _date_at_photo(data)
         return meter_photo.route(engine, user, item)
     return ask(engine, user, item, _question(engine, user, data), card)
 
@@ -305,7 +273,7 @@ def _question(engine, user, data) -> str:
     _match_apartment(engine, user, data)
     if data["near"] is not None:
         return "apartment_near"
-    return "period" if data["period_start"] is None else "link"
+    return "hint" if data["apartment_new"] and data["hint_months"] is None else "link"
 
 
 def _close_name(typed: str, names: list[str]) -> str | None:
@@ -366,51 +334,15 @@ def answer(engine, user, item, action) -> list[Reply]:
         else:
             data["accepted_new"].append(typed)
         return next_step(engine, user, item)
-    if step == "period" and key in data["starts"]:
-        _start_period(data, data["starts"][key])
+    if step == "hint" and key in HINT_OPTIONS:
+        data["hint_months"] = HINT_OPTIONS[key]
         return next_step(engine, user, item)
-    if step == "link" and key in (*POSITIONS, "confirm") and _after_period(data):
-        return not_understood(card(item), key)
     if step == "link" and key in POSITIONS:
         choose_position(data, key)
         return _link(engine, user, item)
     if step == "link" and key == "confirm":
         return _link(engine, user, item)
     return not_understood(card(item), key)
-
-
-def _closed_start(engine, user, apartment_id, day) -> str | None:
-    """The start of the closed period that holds the reading's date before its closing day; the
-    reading counts there once a later reading of the meter inside it closes it for the meter.
-    None when no closed period holds the date that way: a reading dated on a closing day stands
-    for the meter on the next period, as the closing readings do."""
-    periods = engine.store.periods(user.account, apartment_id)
-    held = [
-        p["start"]
-        for p in periods
-        if p["closed_on"] is not None and covers(p, day) and day < p["closed_on"]
-    ]
-    return next(iter(held), None)
-
-
-def _start_period(data, start):
-    """Sets a new period's start. A start before the photo's date makes the photo stand for the
-    meter on that start, so the opening reading is dated at the start; a later start keeps the
-    photo's date."""
-    data["period_start"] = start
-    data["reading_date"] = min(data["photo_date"], start)
-
-
-def _date_at_photo(data):
-    """Undoes a date a typed start moved the reading to: only a new period's start moves it."""
-    data["reading_date"] = data["photo_date"]
-
-
-def _forget_period(data):
-    """Clears the period answered for an earlier apartment, and the opening reading's date that
-    followed from it, so the corrected apartment is asked about or takes its own open period."""
-    data.update(period_start=None, months=None, period_new=True)
-    _date_at_photo(data)
 
 
 def _match_property(engine, user, data):
@@ -435,8 +367,8 @@ def _match_property(engine, user, data):
 
 
 def _match_apartment(engine, user, data):
-    """Sets what the typed apartment name means in the account: the meter it replaces, and the
-    open period the link joins, else the length a new period takes unless one was typed."""
+    """Sets what the typed apartment name means in the account: whether it is new, and the meter
+    the link replaces in an existing one."""
     matches = [
         a
         for a in engine.store.apartments(user.account)
@@ -444,14 +376,7 @@ def _match_apartment(engine, user, data):
     ]
     if not matches:
         _mark_near(data, "apartment", data["choices"])
-    today = engine.clock()
-    # Option id -> the start date it offers; on the first of a month both would be today.
-    starts = {"start_today": today.isoformat()}
-    if today.day != 1:
-        starts["start_month"] = first_of_next_month(today).isoformat()
-    data.update(apartment_new=not matches, apartment_id=None, replaced_serial=None, starts=starts)
-    months = engine.config["default_period_months"]
-    current = None
+    data.update(apartment_new=not matches, apartment_id=None, replaced_serial=None)
     if matches:
         apartment = matches[0]
         data["apartment_id"] = apartment["id"]
@@ -462,18 +387,6 @@ def _match_apartment(engine, user, data):
         ]
         if same_type:
             [data["replaced_serial"]] = [m["serial"] for m in same_type]
-        current = current_period(engine, user, apartment["id"])
-        months = apartment["period_months"]
-    if current is not None:
-        data.update(period_start=current["start"], months=current["months"], period_new=False)
-        _date_at_photo(data)
-        data["closed_start"] = _closed_start(engine, user, apartment["id"], data["reading_date"])
-        return
-    data["closed_start"] = None
-    if not data["period_new"]:
-        _forget_period(data)
-    if data["months"] is None:
-        data["months"] = months
 
 
 def hand_over_known(engine, user) -> list[Reply]:
@@ -494,10 +407,12 @@ def _link(engine, user, item) -> list[Reply]:
         data["property_id"] = engine.store.put_property(account, data["property"])["id"]
     if data["apartment_new"]:
         data["apartment_id"] = engine.store.put_apartment(
-            account, data["property_id"], data["apartment"], data["period_start"], data["months"]
+            account,
+            data["property_id"],
+            data["apartment"],
+            data["hint_months"],
+            data["prepaid"],
         )["id"]
-    if data["period_new"]:
-        put_period(engine, user, data["apartment_id"], data["period_start"], data["months"])
     meter = {
         "serial": data["serial"],
         "apartment_id": data["apartment_id"],
@@ -505,11 +420,12 @@ def _link(engine, user, item) -> list[Reply]:
         "display_choice": display_choice(data),
         "label_hint": data["handwritten_label"],
         "retired_at": None,
+        "billed_to": None,
         "replaces": data["replaced_serial"],
     }
     engine.store.put_meter(account, meter)
-    reading = save_reading(engine, user, item, opens=data["period_start"])
-    reading = settle_back_dated(engine, user, meter, reading)
+    apartment, _ = place(engine, user, data["apartment_id"])
+    reading = save_reading(engine, user, item, apartment)
     if data["replaced_serial"] is not None:
         engine.store.update_meter(account, data["replaced_serial"], retired_at=data["reading_date"])
     return drop(engine, user, item, [summary(engine, user, meter, reading)], state="saved")

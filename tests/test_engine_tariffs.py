@@ -1,6 +1,6 @@
 """Tariffs: typed prices and a photo of a previous statement become a tariff row after its card
-is confirmed; a price not given carries forward; a close without a tariff asks for them, and
-saving them prices the periods closed without one."""
+is confirmed; a price not given carries forward; a bill without a tariff asks for them, and
+saving them prices the bill lines saved without one."""
 
 from datetime import date
 
@@ -20,7 +20,7 @@ from engine_kit import (
 
 from common import texts
 from common.flows import card_text
-from common.model import IntentResult, Operation
+from common.model import IntentResult
 
 START = "2026-09-01"
 
@@ -42,10 +42,8 @@ def _labels(card):
 
 def test_typed_tariffs_show_a_card_then_save_and_price_the_next_reading(env, ddb):
     kit = Kit([_prices(0.6432, 15.62), IntentResult(intent="confirm")], today=date(2026, 10, 15))
-    apartment = kit.apartment(start=START)
-    kit.meter(
-        apartment, "E-392", "electricity", [reading(START, 392000, opens=START)], display_choice=0
-    )
+    apartment = kit.apartment()
+    kit.meter(apartment, "E-392", "electricity", [reading(START, 392000)], display_choice=0)
     result = kit.say("חשמל 0.6432, מים 15.62")
     card = result.snapshot.card
     assert card["kind"] == "tariffs"
@@ -84,10 +82,8 @@ def test_a_price_not_typed_carries_forward_from_the_tariff_in_force(env, ddb):
 
 def test_a_price_with_none_in_force_stays_unpriced(env, ddb):
     kit = Kit([_prices(electricity_price=0.7)], today=date(2026, 10, 15))
-    apartment = kit.apartment(start=START)
-    kit.meter(
-        apartment, "W-1250", "water", [reading(START, 1000, opens=START)], display_choice=None
-    )
+    apartment = kit.apartment()
+    kit.meter(apartment, "W-1250", "water", [reading(START, 1000)], display_choice=None)
     kit.say("חשמל 0.7")
     kit.choose("confirm")
     assert _row(kit)["water_per_m3"] is None
@@ -192,36 +188,30 @@ def test_a_photo_that_is_neither_meter_nor_statement_is_not_a_meter(env, ddb):
 
 def test_ordinary_save_without_a_tariff_says_there_is_no_charge(env, ddb):
     kit = Kit(today=date(2026, 10, 15))
-    apartment = kit.apartment(start=START)
-    kit.meter(
-        apartment, "E-392", "electricity", [reading(START, 392000, opens=START)], display_choice=0
-    )
+    apartment = kit.apartment()
+    kit.meter(apartment, "E-392", "electricity", [reading(START, 392000)], display_choice=0)
     kit.send_photo(electricity())
     result = kit.choose("confirm")
     assert result.replies[-1].text.endswith("אין תעריף בתוקף, ולכן אין חיוב.")
     assert result.snapshot.card is None
 
 
-def _closable(kit):
-    apartment = kit.apartment(start=START)
+def _billable(kit, name="עורף", property_name="הגפן 7", end="2026-10-31"):
+    """An apartment whose electricity and water meters were read on START and on end."""
+    apartment = kit.apartment(name=name, property_name=property_name)
     kit.meter(
         apartment,
-        "E-392",
+        f"E-{name}",
         "electricity",
-        [reading(START, 392000, opens=START), reading("2026-10-31", 392600)],
+        [reading(START, 392000), reading(end, 392600)],
         display_choice=0,
     )
-    kit.meter(
-        apartment,
-        "W-1250",
-        "water",
-        [reading(START, 1000, opens=START), reading("2026-10-31", 1030)],
-    )
+    kit.meter(apartment, f"W-{name}", "water", [reading(START, 1000), reading(end, 1030)])
     return apartment
 
 
-def _close(kit):
-    kit.say("סגור את התקופה של עורף")
+def _bill(kit, name="עורף"):
+    kit.say(f"סכם את הצריכה לדירה {name}")
     return kit.choose("confirm")
 
 
@@ -229,22 +219,26 @@ def _both_prices():
     return edits(("electricity_price", "0.5"), ("water_price", "10"))
 
 
-def _close_intent():
-    return IntentResult(intent="close_period", name="עורף")
+def _bill_intent(name="עורף"):
+    return IntentResult(intent="bill", name=name)
+
+
+# How the tariffs card names an effective date taken from a bill.
+FROM_BILL = "(תאריך הסוף של חשבון)"
 
 
 def test_the_snapshot_says_tariffs_are_missing_until_the_ask_is_answered(env, ddb):
-    kit = Kit([_close_intent(), IntentResult(intent="reject")], today=date(2026, 11, 2))
-    _closable(kit)
-    assert _close(kit).snapshot.tariffs_missing is True
+    kit = Kit([_bill_intent(), IntentResult(intent="reject")], today=date(2026, 11, 2))
+    _billable(kit)
+    assert _bill(kit).snapshot.tariffs_missing is True
     assert kit.say("לא עכשיו").snapshot.tariffs_missing is False
 
 
-def test_a_close_without_a_tariff_asks_for_tariffs(env, ddb):
-    kit = Kit([_close_intent()], today=date(2026, 11, 2))
-    _closable(kit)
-    result = _close(kit)
-    assert result.replies[0].text.startswith("התקופה של עורף נסגרה")
+def test_a_bill_without_a_tariff_asks_for_tariffs(env, ddb):
+    kit = Kit([_bill_intent()], today=date(2026, 11, 2))
+    _billable(kit)
+    result = _bill(kit)
+    assert result.replies[0].text.startswith("החשבון של הגפן 7 / עורף נשמר.")
     card = result.snapshot.card
     assert card["kind"] == "tariffs_ask"
     assert (card["title"], card["lines"]) == (
@@ -254,74 +248,69 @@ def test_a_close_without_a_tariff_asks_for_tariffs(env, ddb):
     assert options(card) == []
 
 
-def test_a_close_with_a_tariff_in_force_asks_nothing(env, ddb):
-    kit = Kit([_close_intent()], today=date(2026, 11, 2))
-    _closable(kit)
+def test_a_bill_with_a_tariff_in_force_asks_nothing(env, ddb):
+    kit = Kit([_bill_intent()], today=date(2026, 11, 2))
+    _billable(kit)
     kit.tariff("2026-01-01", 0.6, 15)
-    result = _close(kit)
+    result = _bill(kit)
     assert result.snapshot.card is None
     assert kit.store.pending(USER.email) == []
 
 
-def test_typed_tariffs_after_a_close_price_the_closed_period(env, ddb):
-    kit = Kit([_close_intent(), _both_prices()], today=date(2026, 11, 2))
-    _closable(kit)
-    _close(kit)
+def test_typed_tariffs_after_a_bill_price_the_bill(env, ddb):
+    kit = Kit([_bill_intent(), _both_prices()], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
     result = kit.say("חשמל 0.5 מים 10")
     card = result.snapshot.card
     assert card["kind"] == "tariffs"
-    assert "בתוקף מ־31/10/2026 (תאריך קריאת הסגירה)" in card_text(card)
+    assert f"בתוקף מ־31/10/2026 {FROM_BILL}" in card_text(card)
     result = kit.choose("confirm")
-    place, period = "הגפן 7 / עורף · ", "התקופה מ־01/09/2026: "
-    assert result.replies[-1].text == texts.report_sent("הגפן 7", "עורף", date(2026, 9, 1), ACCOUNT)
-    assert result.replies[-2].text.splitlines() == [
+    place, bill = "הגפן 7 / עורף · ", "החשבון מ־01/09/2026: "
+    assert result.replies[0].text.splitlines() == [
         "התעריפים נשמרו, בתוקף מ־31/10/2026.",
-        f"{place}מונה חשמל E-392, {period}600 קוט״ש, חיוב 300.00 ₪",
-        f"{place}מונה מים W-1250, {period}30 קוב, חיוב 300.00 ₪",
+        f"{place}מונה חשמל E-עורף, {bill}600 קוט״ש, חיוב 300.00 ₪",
+        f"{place}מונה מים W-עורף, {bill}30 קוב, חיוב 300.00 ₪",
     ]
     assert kit.store.pending(USER.email) == []
 
 
-def test_saved_tariff_correction_names_every_changed_closed_period(env, ddb):
+def test_saved_tariff_correction_names_the_changed_unbilled_stretch(env, ddb):
     kit = Kit([_prices(electricity_price=0.7), edit("effective_date", "2026-01-01")])
-    apartment = kit.apartment(start="2026-05-01", closed_on="2026-06-30")
-    kit.period(apartment, "2026-07-01", closed_on="2026-08-31")
+    apartment = kit.apartment()
     kit.tariff("2026-01-01", 0.6, 20)
     kit.meter(
         apartment,
         "E-392",
         "electricity",
         [
-            reading("2026-05-01", 1000, opens="2026-05-01"),
-            reading("2026-06-30", 1100, opens="2026-07-01", closes="2026-05-01"),
-            reading("2026-08-31", 1150, closes="2026-07-01"),
+            reading("2026-05-01", 1000),
+            reading("2026-06-30", 1100),
+            reading("2026-08-31", 1150),
         ],
     )
     kit.say("חשמל 0.7")
     kit.say("בתוקף מ-1 בינואר")
     text = kit.choose("confirm").replies[-1].text
-    assert "70.00" in text and "35.00" in text
-    assert "60.00" not in text and "30.00" not in text
+    assert "הצריכה שלא חויבה מ־01/05/2026: 150 קוט״ש, חיוב 105.00 ₪" in text
+    assert "90.00" not in text
 
 
-def test_a_tariff_save_lists_every_period_whose_charge_it_changes(env, ddb):
+def test_a_tariff_save_lists_every_stretch_whose_charge_it_changes(env, ddb):
     kit = Kit(
         [_prices(electricity_price=0.7), edit("effective_date", "2026-01-01")],
         today=date(2026, 8, 20),
     )
     kit.tariff("2026-01-01", 0.6, 20)
     for i in range(8):
-        apartment = kit.apartment(
-            name=f"דירה {i}", property_name=f"נכס {i}", start="2026-05-01", closed_on="2026-06-30"
-        )
-        kit.period(apartment, "2026-07-01")
+        apartment = kit.apartment(name=f"דירה {i}", property_name=f"נכס {i}")
         kit.meter(
             apartment,
             f"E-{i}",
             "electricity",
             [
-                reading("2026-05-01", 1000, opens="2026-05-01"),
-                reading("2026-06-30", 1100, opens="2026-07-01", closes="2026-05-01"),
+                reading("2026-05-01", 1000),
+                reading("2026-06-30", 1100),
                 reading("2026-08-15", 1150),
             ],
         )
@@ -330,57 +319,48 @@ def test_a_tariff_save_lists_every_period_whose_charge_it_changes(env, ddb):
     lines = kit.choose("confirm").replies[-1].text.splitlines()
     assert lines[0] == texts.tariffs_saved(date(2026, 1, 1))
     changed = lines[1:]
-    assert len(changed) == 16
-    assert sum("70.00" in line for line in changed) == 8
-    assert sum("35.00" in line for line in changed) == 8
+    assert len(changed) == 8
+    assert sum("105.00" in line for line in changed) == 8
     assert not any("במקום" in line for line in changed)
-    assert not any("צפי" in line for line in lines)
 
 
 def test_prices_read_as_a_request_still_land_on_the_waiting_request(env, ddb):
-    kit = Kit([_close_intent(), _prices(0.5, 10)], today=date(2026, 11, 2))
-    _closable(kit)
-    _close(kit)
+    kit = Kit([_bill_intent(), _prices(0.5, 10)], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
     assert kit.say("חשמל 0.5 מים 10").snapshot.card["kind"] == "tariffs"
     assert [i["kind"] for i in kit.store.pending(USER.email)] == ["tariffs"]
 
 
 def test_only_one_tariffs_request_waits_at_a_time(env, ddb):
-    kit = Kit([_close_intent()], today=date(2026, 11, 2))
-    _closable(kit)
-    _close(kit)
-    other = kit.apartment(name="חזית", property_name="הגפן 9", start=START)
-    kit.meter(other, "E-500", "electricity", [reading(START, 1, opens=START)], display_choice=0)
-    kit.send_photo(electricity(top=9, bottom=9, label="E-500"))
-    assert kit.card()["kind"] == "reading"
-    assert kit.choose("confirm").snapshot.card["kind"] == "propose_close"
-    result = kit.choose("close")
-    assert result.replies[1].text.startswith("התקופה של חזית נסגרה")
+    kit = Kit([_bill_intent(), _bill_intent("חזית")], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
+    _billable(kit, "חזית", "הגפן 9")
+    result = _bill(kit, "חזית")
+    assert result.replies[0].text.startswith("החשבון של הגפן 9 / חזית נשמר.")
     assert [i["kind"] for i in kit.store.pending(USER.email)] == ["tariffs"]
     assert result.snapshot.card["kind"] == "tariffs_ask"
 
 
 def test_a_meter_photo_after_the_request_gets_a_working_card(env, ddb):
-    kit = Kit([_close_intent()], today=date(2026, 11, 2))
-    _closable(kit)
-    _close(kit)
-    result = kit.send_photo(electricity(top=392700, bottom=392702))
+    kit = Kit([_bill_intent()], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
+    result = kit.send_photo(electricity(top=392700, bottom=392702, label="E-עורף"))
     assert result.snapshot.card["kind"] == "reading"
     assert len(result.snapshot.queued) == 1
-    assert kit.choose("confirm").snapshot.card["kind"] == "propose_reclose"
-    result = kit.choose("keep_open")
+    result = kit.choose("confirm")
     assert "392,700" in result.replies[0].text
     assert result.snapshot.card["kind"] == "tariffs_ask"
 
 
 def test_another_typed_request_passes_the_waiting_request(env, ddb):
-    kit = Kit(
-        [_close_intent(), IntentResult(intent="change_period", name="עורף", months=3)],
-        today=date(2026, 11, 2),
-    )
-    _closable(kit)
-    _close(kit)
-    result = kit.say("התקופה של עורף שלושה חודשים")
+    kit = Kit([_bill_intent()], today=date(2026, 11, 2))
+    apartment = _billable(kit)
+    _bill(kit)
+    kit.model.queue(edit("hint_months", "3", target=f"apartment|{apartment['id']}"))
+    result = kit.say("את החשבונות של עורף מפיקים כל שלושה חודשים")
     assert result.snapshot.card["kind"] == "correction"
     _, context = kit.model.classified[-1]
     assert context.startswith("חסרים תעריפים")
@@ -389,72 +369,45 @@ def test_another_typed_request_passes_the_waiting_request(env, ddb):
     assert kit.card()["kind"] == "tariffs_ask"
 
 
-def test_the_card_says_why_it_is_back_dated_to_the_close(env, ddb):
+def test_the_card_says_why_it_is_back_dated_to_the_bill(env, ddb):
     kit = Kit(
-        [_close_intent(), _both_prices(), edit("effective_date", "2026-11-02")],
+        [_bill_intent(), _both_prices(), edit("effective_date", "2026-11-02")],
         today=date(2026, 11, 2),
     )
-    _closable(kit)
-    _close(kit)
+    _billable(kit)
+    _bill(kit)
     kit.say("חשמל 0.5 מים 10")
-    assert "בתוקף מ־31/10/2026 (תאריך קריאת הסגירה)" in card_text(kit.card())
+    assert f"בתוקף מ־31/10/2026 {FROM_BILL}" in card_text(kit.card())
     kit.say("מהיום")
     text = card_text(kit.card())
-    assert "בתוקף מ־02/11/2026" in text and "סגירת התקופה" not in text
+    assert "בתוקף מ־02/11/2026" in text and FROM_BILL not in text
 
 
-def _closing_dates_moved(kit, day="2026-10-28"):
-    """Moves both closing readings of the period _close closed to the date day."""
-    targets = ("E-392", "W-1250")
-    kit.model.queue(
-        IntentResult(
-            intent="edit",
-            operations=[
-                Operation(
-                    action="set",
-                    target=f"reading|{serial}|2026-10-31#2026-10-31T08:00:00",
-                    field="date",
-                    value=day,
-                )
-                for serial in targets
-            ],
-        )
-    )
-    assert kit.say("הסגירה הייתה ב-28").snapshot.card["kind"] == "correction"
-    kit.choose("confirm")
+def _earlier_bill(kit):
+    """Bills a second apartment, read last on 28/10, while tariffs are asked: no second request
+    waits, and the one waiting moves to the earlier end."""
+    kit.model.queue(_bill_intent("חזית"))
+    _billable(kit, "חזית", "הגפן 9", end="2026-10-28")
+    _bill(kit, "חזית")
 
 
-def test_a_close_date_corrected_while_tariffs_are_asked_moves_their_effective_date(env, ddb):
-    kit = Kit([_close_intent()], today=date(2026, 11, 2))
-    apartment = _closable(kit)
-    _close(kit)
-    _closing_dates_moved(kit)
+def test_a_bill_ending_earlier_while_tariffs_are_asked_moves_their_effective_date(env, ddb):
+    kit = Kit([_bill_intent()], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
+    _earlier_bill(kit)
     kit.model.queue(_both_prices())
     card = kit.say("חשמל 0.5 מים 10").snapshot.card
-    assert "בתוקף מ־28/10/2026 (תאריך קריאת הסגירה)" in card_text(card)
+    assert f"בתוקף מ־28/10/2026 {FROM_BILL}" in card_text(card)
     result = kit.choose("confirm")
     assert [t["effective_date"] for t in kit.tariffs()] == ["2026-10-28"]
     assert result.snapshot.tariffs_missing is False
-    assert kit.periods(apartment)[0]["closed_on"] == "2026-10-28"
-
-
-def test_a_waiting_tariffs_card_follows_a_corrected_close_date(env, ddb):
-    kit = Kit([_close_intent(), _both_prices()], today=date(2026, 11, 2))
-    _closable(kit)
-    _close(kit)
-    shown = kit.say("חשמל 0.5 מים 10").snapshot.card
-    assert "בתוקף מ־31/10/2026" in card_text(shown)
-    _closing_dates_moved(kit)
-    returned = kit.card()
-    assert returned["pending"] == shown["pending"]
-    assert "בתוקף מ־28/10/2026" in card_text(returned)
-    assert kit.tariffs() == []
 
 
 def test_a_tariffs_ask_with_nothing_left_unpriced_drops(env, ddb):
-    kit = Kit([_close_intent(), _both_prices()], today=date(2026, 11, 2))
-    _closable(kit)
-    _close(kit)
+    kit = Kit([_bill_intent(), _both_prices()], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
     kit.tariff("2026-01-01", 0.6, 20)
     result = kit.say("חשמל 0.5 מים 10")
     assert result.replies[-1].text == texts.tariffs_not_missing()
@@ -462,13 +415,13 @@ def test_a_tariffs_ask_with_nothing_left_unpriced_drops(env, ddb):
     assert result.snapshot.tariffs_missing is False
 
 
-def test_a_statement_on_a_moved_close_takes_the_corrected_date(env, ddb):
-    kit = Kit([_close_intent()], today=date(2026, 11, 2))
-    _closable(kit)
-    _close(kit)
-    _closing_dates_moved(kit)
+def test_a_statement_takes_the_earliest_unpriced_bill_end(env, ddb):
+    kit = Kit([_bill_intent()], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
+    _earlier_bill(kit)
     card = kit.send_statement().snapshot.card
-    assert "בתוקף מ־28/10/2026 (תאריך קריאת הסגירה)" in card_text(card)
+    assert f"בתוקף מ־28/10/2026 {FROM_BILL}" in card_text(card)
 
 
 def test_a_statement_replaces_a_waiting_tariffs_card(env, ddb):
@@ -492,41 +445,30 @@ def test_an_unknown_photo_with_a_serial_is_not_read_as_a_statement(env, ddb):
 
 
 def test_a_statement_answers_the_waiting_request(env, ddb):
-    kit = Kit([_close_intent()], today=date(2026, 11, 2))
-    _closable(kit)
-    _close(kit)
+    kit = Kit([_bill_intent()], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
     result = kit.send_statement()
     assert result.snapshot.card["title"] == "תעריפים מחשבון קודם"
-    assert "בתוקף מ־31/10/2026 (תאריך קריאת הסגירה)" in card_text(result.snapshot.card)
+    assert f"בתוקף מ־31/10/2026 {FROM_BILL}" in card_text(result.snapshot.card)
     assert [i["kind"] for i in kit.store.pending(USER.email)] == ["tariffs"]
     assert len(result.snapshot.queued) == 0
 
 
 def test_cancel_drops_the_waiting_request(env, ddb):
-    kit = Kit([_close_intent(), IntentResult(intent="reject")], today=date(2026, 11, 2))
-    _closable(kit)
-    _close(kit)
+    kit = Kit([_bill_intent(), IntentResult(intent="reject")], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
     result = kit.say("בטל")
     assert result.replies[-1].text == texts.tariffs_cancelled()
     assert kit.store.pending(USER.email) == []
     assert kit.store.tariffs(ACCOUNT) == []
 
 
-def test_a_close_chosen_on_a_reading_asks_for_tariffs_at_once(env, ddb):
-    kit = Kit(today=date(2026, 11, 2))
-    _closable(kit)
-    kit.send_photo(electricity(top=392700, bottom=392702))
-    assert kit.choose("confirm").snapshot.card["kind"] == "propose_close"
-    result = kit.choose("close")
-    assert result.replies[-3].text.startswith("התקופה של עורף נסגרה")
-    assert result.snapshot.card["kind"] == "tariffs_ask"
-    assert [i["kind"] for i in kit.store.pending(USER.email)] == ["tariffs"]
-
-
 def test_explain_on_the_waiting_request_explains_it(env, ddb):
-    kit = Kit([_close_intent(), IntentResult(intent="explain")], today=date(2026, 11, 2))
-    _closable(kit)
-    _close(kit)
+    kit = Kit([_bill_intent(), IntentResult(intent="explain")], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
     result = kit.say("מה זה?")
     assert result.replies[0].text == texts.EXPLANATIONS["tariffs_ask"]
     assert result.replies[1].card["kind"] == "tariffs_ask"

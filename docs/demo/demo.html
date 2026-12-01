@@ -334,7 +334,8 @@ body {
     <p class="lede">
       סיפור אחד מתחילתו ועד סופו, על מסך טלפון: בעל בניין נכנס עם Google, מוסיף נציג שיפעל בשמו,
       מצלם את מוני החשמל והמים של דירה, מעלה חשבון קודם כדי שהמערכת תקרא ממנו את התעריפים, ואחרי
-      חודשיים הנציג מצלם שוב והתקופה נסגרת. <strong>כל הממשק הוא צ'אט</strong>, והמערכת מובילה:
+      חודשיים הנציג מצלם שוב, המערכת מציעה להפיק חשבון, והדוח נשלח במייל. <strong>כל הממשק הוא
+      צ'אט</strong>, והמערכת מובילה:
       מציעה, ומבקשת אישור קצר.
     </p>
     <div class="facts">
@@ -384,9 +385,10 @@ const DELEGATE = "delegate@example.com";
 const PROPERTY = "הגפן 7";
 const APARTMENT = "עורף - קרקע - מערב";
 const APARTMENT_LABEL = PROPERTY + " / " + APARTMENT;
-const PERIOD_MONTHS = 2;
+/* The apartment's hint: every how many months the owner usually bills it. */
+const HINT_MONTHS = 2;
 const LINK_DAY = "2026-10-29";
-const CLOSE_DAY = "2027-01-02";
+const BILL_DAY = "2027-01-02";
 const TARIFFS = { elec: 0.6432, water: 15.62 };
 const KINDS = {
   elec:  { name: "חשמל", unit: "קוט״ש", serial: "99840522" },
@@ -409,8 +411,7 @@ const MAIL_SUBJECT = "[" + APARTMENT_LABEL + "] קריאות מונים";
 /* ═══ Dates, numbers, money ═════════════════════════════════════════════ */
 function parseIso(s) { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); }
 function iso(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
-function addMonths(s, n) { const d = parseIso(s); return iso(new Date(d.getFullYear(), d.getMonth() + n, d.getDate())); }
-function firstOfNextMonth(s) { const d = parseIso(s); return iso(new Date(d.getFullYear(), d.getMonth() + 1, 1)); }
+function daysBetween(from, to) { return Math.round((parseIso(to) - parseIso(from)) / 86400000); }
 function dmy(s) { const [y, m, d] = s.split("-"); return d + "/" + m + "/" + y; }
 function dm(s) { const [, m, d] = s.split("-"); return d + "/" + m; }
 
@@ -421,9 +422,8 @@ const consumption = r => Math.round((r.close - r.open) * 10) / 10;
 const cost = (kind, r) => consumption(r) * TARIFFS[kind];
 const ltr = s => '<span class="ltr num">' + s + "</span>";
 
-function periodStart() { return state.start === "month" ? firstOfNextMonth(LINK_DAY) : LINK_DAY; }
-function periodEnd() { return addMonths(periodStart(), PERIOD_MONTHS); }
-function periodLabel(from, to) { return ltr(dmy(from)) + " – " + ltr(dmy(to)); }
+function spanLabel(from, to) { return ltr(dmy(from)) + " – " + ltr(dmy(to)); }
+const monthsLabel = n => n === 1 ? "חודש" : n === 2 ? "חודשיים" : n + " חודשים";
 
 /* ═══ Meter photos, drawn after the real ones ═══════════════════════════ */
 function elecPhoto(value) {
@@ -498,27 +498,27 @@ function statementHtml(d) {
   const rows = [
     ["עלות קוט״ש (כולל מע״מ)", "₪ " + TARIFFS.elec.toFixed(4), ""],
     ["עלות קוב מים (כולל מע״מ" + (d.waterTariffNote ? "; " + d.waterTariffNote : "") + ")", "₪ " + TARIFFS.water.toFixed(3), ""],
-    ["מונה כניסה חשמל", reading(r.elec.open), "reading"],
-    ["מונה יציאה חשמל", reading(r.elec.close), "reading"],
+    ["קריאת התחלה חשמל", reading(r.elec.open), "reading"],
+    ["קריאת סוף חשמל", reading(r.elec.close), "reading"],
     ["סה״כ קוט״ש שנצרכו", amount(consumption(r.elec)), ""],
-    ["מונה כניסה מים", reading(r.water.open), "reading"],
-    ["מונה יציאה מים", reading(r.water.close), "reading"],
+    ["קריאת התחלה מים", reading(r.water.open), "reading"],
+    ["קריאת סוף מים", reading(r.water.close), "reading"],
     ["סה״כ קוב מים שנצרכו", amount(consumption(r.water)), ""],
-    ["סה״כ עלות חשמל לתקופה", shekels(cost("elec", r.elec)), ""],
-    ["סה״כ עלות מים לתקופה", shekels(cost("water", r.water)), ""]
+    ["סה״כ עלות חשמל בחשבון", shekels(cost("elec", r.elec)), ""],
+    ["סה״כ עלות מים בחשבון", shekels(cost("water", r.water)), ""]
   ];
   const total = cost("elec", r.elec) + cost("water", r.water);
   return '<div class="stmt">' +
     '<div class="stmt-head"><strong>' + PROPERTY + " · " + d.apartment + "</strong>" +
-      "<span>תקופה " + periodLabel(d.from, d.to) + "</span></div>" +
+      "<span>חשבון " + spanLabel(d.from, d.to) + "</span></div>" +
     "<table>" + rows.map(([label, value, cls]) =>
       '<tr class="' + cls + '"><td>' + label + '</td><td><span class="ltr">' + value + "</span></td></tr>").join("") +
-      '<tr class="total" data-t="pdf-total"><td>סה״כ עלות חשמל ומים לתקופה</td><td><span class="ltr">' + shekels(total) + "</span></td></tr>" +
+      '<tr class="total" data-t="pdf-total"><td>סה״כ עלות חשמל ומים בחשבון</td><td><span class="ltr">' + shekels(total) + "</span></td></tr>" +
     "</table></div>";
 }
 
 function currentStatement() {
-  return { apartment: APARTMENT, from: periodStart(), to: periodEnd(), readings: READINGS };
+  return { apartment: APARTMENT, from: LINK_DAY, to: BILL_DAY, readings: READINGS };
 }
 
 /* ═══ Icons ═════════════════════════════════════════════════════════════ */
@@ -540,8 +540,8 @@ const kind = k => '<span class="kind kind-' + k + '">' + KINDS[k].name + "</span
 const meterTitle = (k, isNew) => '<div class="card-title">' + kind(k) + " מונה " + ltr(KINDS[k].serial) + (isNew ? '<span class="tag-new">חדש</span>' : "") + "</div>";
 const facts = pairs => '<dl class="facts-list">' + pairs.map(([dt, dd]) => "<dt>" + dt + "</dt><dd>" + dd + "</dd>").join("") + "</dl>";
 const chip = (label, t, on) => '<button class="chip' + (on ? " on" : "") + '" data-t="' + t + '">' + label + "</button>";
-const confirm = (t, done, label = "אישור", extra = "") =>
-  '<div class="actions">' + (done ? '<span class="done">✓ אושר</span>' : '<button class="primary" data-t="' + t + '">' + label + "</button>" + extra) + "</div>";
+const confirm = (t, done, label = "אישור", extra = "", doneLabel = "אושר") =>
+  '<div class="actions">' + (done ? '<span class="done">✓ ' + doneLabel + "</span>" : '<button class="primary" data-t="' + t + '">' + label + "</button>" + extra) + "</div>";
 
 const OWNER_CHAT = [
   s => bot("<p>שלום " + ltr(OWNER) + ". החשבון חדש ועדיין ריק.</p>" +
@@ -567,16 +567,14 @@ const OWNER_CHAT = [
              ["נכס", PROPERTY + ' <span class="tag-new">חדש</span>'],
              ["דירה", APARTMENT + ' <span class="tag-new">חדשה</span>'],
              ["מונה", kind("elec") + " " + ltr(KINDS.elec.serial)],
-             ["קריאת פתיחה", ltr(reading(READINGS.elec.open)) + " " + KINDS.elec.unit + " · " + ltr(dmy(LINK_DAY))],
-             ["תחילת תקופה", '<div class="chips" data-t="start-choice">' +
-                chip(ltr(dm(LINK_DAY)) + " (היום)", "start-today", s.start === "today") +
-                chip(ltr(dm(firstOfNextMonth(LINK_DAY))) + " (תחילת חודש)", "start-month", s.start === "month") + "</div>"],
-             ["אורך תקופה", "חודשיים · עד " + ltr(dmy(periodEnd()))]
+             ["קריאה ראשונה", ltr(reading(READINGS.elec.open)) + " " + KINDS.elec.unit + " · " + ltr(dmy(LINK_DAY))],
+             ["חשבון בדרך כלל כל", '<div class="chips" data-t="hint-choice">' +
+                [1, 2, 3].map(n => chip(monthsLabel(n), "hint-" + n, s.hint === n)).join("") + "</div>"]
            ]) +
            confirm("confirm-elec", s.elecOk), "link-card"),
   s => bot("<p><b>נשמר.</b> " + APARTMENT_LABEL + " · " + KINDS.elec.name + "</p>" +
-           facts([["קריאת פתיחה", ltr(reading(READINGS.elec.open)) + " " + KINDS.elec.unit + " · " + ltr(dmy(LINK_DAY))],
-                  ["תקופה", periodLabel(periodStart(), periodEnd())]]) +
+           facts([["קריאה ראשונה", ltr(reading(READINGS.elec.open)) + " " + KINDS.elec.unit + " · " + ltr(dmy(LINK_DAY))],
+                  ["חשבון בדרך כלל כל", monthsLabel(s.hint)]]) +
            '<p class="muted">אין עדיין קריאה קודמת, ולכן אין עדיין צריכה.</p>' +
            "<p>חסרים תעריפים. אפשר להקליד אותם, או לצלם חשבון קודם.</p>"),
 
@@ -597,43 +595,54 @@ const OWNER_CHAT = [
   s => bot(meterTitle("water", true) +
            facts([["קריאה", ltr(reading(READINGS.water.open)) + " " + KINDS.water.unit]]) +
            "<p>הצעה: לשייך לדירה <b>" + APARTMENT_LABEL + "</b>, שמונה החשמל שלה קושר לפני 7 דקות.</p>" +
-           '<p class="muted">תקופת הדירה: ' + periodLabel(periodStart(), periodEnd()) + ".</p>" +
+           '<p class="muted">לדירה מציעים חשבון כל ' + monthsLabel(s.hint) + ".</p>" +
            confirm("confirm-water", s.waterOk, "אישור", '<button class="secondary">דירה אחרת</button>'), "water-proposal"),
   s => bot("<p><b>נשמר.</b> " + APARTMENT_LABEL + " · " + KINDS.water.name + "</p>" +
-           facts([["קריאת פתיחה", ltr(reading(READINGS.water.open)) + " " + KINDS.water.unit + " · " + ltr(dmy(LINK_DAY))]]) +
-           '<p class="muted">לדירה שני מונים ותקופה אחת משותפת.</p>')
+           facts([["קריאה ראשונה", ltr(reading(READINGS.water.open)) + " " + KINDS.water.unit + " · " + ltr(dmy(LINK_DAY))]]) +
+           '<p class="muted">לדירה שני מונים, והחשבון הבא שלה יכלול את שניהם.</p>')
 ];
 
-function closeCard(k, done, n) {
+/* A reading of a known meter unbilled past the hint: its figures, then the bill suggestion. */
+function readingCard(k, answer, n) {
   const r = READINGS[k];
   const register = k === "elec" ? '<br><span class="muted">המספר העליון, כפי שנקבע למונה הזה</span>' : "";
+  const actions = answer === "later"
+    ? '<div class="actions"><span class="done">✓ לא עכשיו</span></div>'
+    : confirm("bill-" + k, answer === "bill", "להפיק חשבון", chip("לא עכשיו", "later-" + k), "להפיק חשבון");
   return bot('<div class="card-title">' + kind(k) + " " + APARTMENT_LABEL + "</div>" +
     '<p class="muted">מונה ' + ltr(KINDS[k].serial) + " · תמונה " + n + " מתוך 2</p>" +
     facts([
       ["קריאה קודמת", ltr(reading(r.open)) + " · " + ltr(dmy(LINK_DAY))],
-      ["קריאה נוכחית", ltr(reading(r.close)) + " · " + ltr(dmy(CLOSE_DAY)) + register],
-      ["צריכה", ltr(amount(consumption(r))) + " " + KINDS[k].unit],
+      ["קריאה נוכחית", ltr(reading(r.close)) + " · " + ltr(dmy(BILL_DAY)) + register],
+      ["צריכה מאז הקריאה הראשונה", ltr(amount(consumption(r))) + " " + KINDS[k].unit],
       ["חיוב", ltr(shekels(cost(k, r)))]
     ]) +
-    "<p>זו הקריאה הראשונה אחרי סוף התקופה (" + ltr(dmy(periodEnd())) + "), ולכן היא סוגרת אותה.</p>" +
-    confirm("confirm-close-" + k, done, "אישור וסגירה"), "close-" + k);
+    "<p>מונה ה" + KINDS[k].name + " לא חויב מאז " + ltr(dmy(LINK_DAY)) + ". להפיק עכשיו חשבון ל" + APARTMENT + "? הקריאה תישמר בכל מקרה.</p>" +
+    actions, "reading-" + k);
 }
+
+function billTotal() { return cost("elec", READINGS.elec) + cost("water", READINGS.water); }
 
 const DELEGATE_CHAT = [
   s => bot("<p>שלום " + ltr(DELEGATE) + ". החשבון: <b>" + ltr(OWNER) + "</b>.</p>" +
-           "<p>התקופה של <b>" + APARTMENT_LABEL + "</b> הסתיימה ב־" + ltr(dmy(periodEnd())) + ". חסרות קריאות סגירה לחשמל ולמים.</p>" +
+           ["elec", "water"].map(k => "<p>" + APARTMENT + ": מונה ה" + KINDS[k].name + " לא חויב מאז " + ltr(dmy(LINK_DAY)) +
+             " (" + ltr(String(daysBetween(LINK_DAY, BILL_DAY))) + " ימים).</p>").join("") +
+           "<p>אפשר לבקש חשבון, או לצלם את המונים.</p>" +
            '<div class="chips">' + chip(ICONS.camera + " צילום מונים", "chip-photo") + "</div>", "delegate-welcome"),
-  s => photos("photo-closing", elecPhoto(READINGS.elec.close), waterPhoto(READINGS.water.close, false)),
-  s => closeCard("elec", s.closeElec, 1),
-  s => closeCard("water", s.closeWater, 2),
+  s => photos("photo-readings", elecPhoto(READINGS.elec.close), waterPhoto(READINGS.water.close, false)),
+  s => readingCard("elec", s.elecAnswer, 1),
+  s => readingCard("water", s.waterAnswer, 2),
   s => {
-    const total = cost("elec", READINGS.elec) + cost("water", READINGS.water);
-    const row = k => "<tr><td>" + kind(k) + "</td><td>" + ltr(amount(consumption(READINGS[k]))) + " " + KINDS[k].unit + "</td><td>" + ltr(shekels(cost(k, READINGS[k]))) + "</td></tr>";
-    return bot("<p><b>התקופה " + periodLabel(periodStart(), periodEnd()) + " נסגרה.</b></p>" +
-      '<table class="sum">' + row("elec") + row("water") + "<tr><td>סה״כ</td><td></td><td>" + ltr(shekels(total)) + "</td></tr></table>" +
-      "<p>נפתחה תקופה חדשה: " + periodLabel(periodEnd(), addMonths(periodEnd(), PERIOD_MONTHS)) + ".</p>" +
-      '<p class="muted">דוח PDF נשלח ל־' + ltr(OWNER) + ".</p>", "summary");
-  }
+    const row = k => "<tr><td>" + kind(k) + " " + ltr(reading(READINGS[k].open)) + " עד " + ltr(reading(READINGS[k].close)) + "</td><td>" +
+      ltr(amount(consumption(READINGS[k]))) + " " + KINDS[k].unit + "</td><td>" + ltr(shekels(cost(k, READINGS[k]))) + "</td></tr>";
+    return bot('<div class="card-title">חשבון ' + APARTMENT_LABEL + "</div>" +
+      '<p class="muted">' + spanLabel(LINK_DAY, BILL_DAY) + "</p>" +
+      '<table class="sum">' + row("elec") + row("water") + "<tr><td>סה״כ</td><td></td><td>" + ltr(shekels(billTotal())) + "</td></tr></table>" +
+      confirm("confirm-bill", s.billOk), "bill-card");
+  },
+  s => bot("<p><b>החשבון של " + APARTMENT_LABEL + " נשמר.</b></p>" +
+      '<p class="muted">דוח החשבון מ־' + ltr(dmy(LINK_DAY)) + " עד " + ltr(dmy(BILL_DAY)) + " נשלח במייל ל־" + ltr(OWNER) + ".</p>" +
+      "<p>החשבון הבא של כל מונה יתחיל מהקריאות האלה.</p>", "bill-saved")
 ];
 
 /* ═══ Screens ═══════════════════════════════════════════════════════════ */
@@ -641,7 +650,7 @@ function landingHtml() {
   return '<main class="landing">' +
     '<span class="brand">' + ICONS.gauge + "מונים AI</span>" +
     '<p class="pitch">מצלמים את המונה. המערכת קוראת אותו, מחשבת צריכה וחיוב, ושולחת דוח.</p>' +
-    "<ul><li>מוני מים וחשמל, כל דירה בנפרד</li><li>צריכה וחיוב לכל תקופה, וחישוב סופי כשהיא נסגרת</li><li>הכול בצ'אט, בעברית</li></ul>" +
+    "<ul><li>מוני מים וחשמל, כל דירה בנפרד</li><li>חשבון לפי בקשה, וכל חשבון מתחיל איפה שהקודם נגמר</li><li>הכול בצ'אט, בעברית</li></ul>" +
     '<div class="signin-wrap"><button class="google" data-t="signin"><span class="g">G</span>התחברות עם Google</button>' +
     '<span class="muted">כניסה רק עם חשבון Google</span></div>' +
     "</main>";
@@ -670,13 +679,11 @@ function chatHtml() {
 }
 
 const MAILS = [
-  { day: CLOSE_DAY, text: "חשמל · קריאת סגירה " + reading(READINGS.elec.close) },
-  { day: CLOSE_DAY, text: "מים · קריאת סגירה " + reading(READINGS.water.close) }
+  { day: BILL_DAY, text: "דוח החשבון " + dmy(LINK_DAY) + " – " + dmy(BILL_DAY) }
 ];
 
 function mailSnippet() {
-  const total = cost("elec", READINGS.elec) + cost("water", READINGS.water);
-  return "חשמל " + shekels(cost("elec", READINGS.elec)) + " · מים " + shekels(cost("water", READINGS.water)) + " · סה״כ " + shekels(total);
+  return "חשמל " + shekels(cost("elec", READINGS.elec)) + " · מים " + shekels(cost("water", READINGS.water)) + " · סה״כ " + shekels(billTotal());
 }
 
 function mailHead(title) {
@@ -700,7 +707,7 @@ function threadHtml() {
       "<header><b>מונים AI</b><span>" + ltr(dmy(m.day)) + "</span></header>" +
       '<div class="snippet">' + m.text + "</div>" +
       (latest
-        ? '<div class="body"><p>קריאות הסגירה של התקופה ' + periodLabel(periodStart(), periodEnd()) + " אושרו.</p>" +
+        ? '<div class="body"><p>' + APARTMENT_LABEL + "</p><p>חשבון: " + spanLabel(LINK_DAY, BILL_DAY) + "</p>" +
           "<p>" + mailSnippet() + "</p><p>הדוח המלא מצורף.</p>" +
           '<span class="attachment" data-t="attachment"><span class="pdf">PDF</span>' + ltr(pdfName()) + "</span></div>"
         : "") +
@@ -710,7 +717,7 @@ function threadHtml() {
     '<div class="thread"><h2>' + MAIL_SUBJECT + ' <span class="count-note">· ' + MAILS.length + " הודעות</span></h2>" + items + "</div></main>";
 }
 
-function pdfName() { return "hagefen-7_back-ground-west_" + CLOSE_DAY + ".pdf"; }
+function pdfName() { return "meters-" + BILL_DAY + ".pdf"; }
 
 function pdfHtml() {
   return '<main class="viewer"><div class="viewer-bar">' + ICONS.back + ltr(pdfName()) + "</div>" +
@@ -725,8 +732,8 @@ function resetState() {
   Object.assign(state, {
     screen: "landing", user: null, clock: "29/10 09:05",
     ownerShown: 0, delegateShown: 0, draft: "", expanded: null,
-    delegateOk: false, elecPick: "top", start: "today", elecOk: false,
-    tariffsOk: false, waterOk: false, closeElec: false, closeWater: false
+    delegateOk: false, elecPick: "top", hint: HINT_MONTHS, elecOk: false,
+    tariffsOk: false, waterOk: false, elecAnswer: null, waterAnswer: null, billOk: false
   });
 }
 
@@ -737,7 +744,7 @@ const ACTS = [
   { name: "קישור מונה החשמל" },
   { name: "תעריפים מחשבון קודם" },
   { name: "מונה המים: צילום מטושטש" },
-  { name: "חודשיים אחר כך: סגירת התקופה" },
+  { name: "חודשיים אחר כך: הצעה לחשבון" },
   { name: "הדוח במייל" }
 ];
 
@@ -771,13 +778,13 @@ const BEATS = [
   { act: 2, hold: 2600, tap: "composer", cap: "המונה לא מוכר, אז המערכת שואלת לאיזו דירה הוא שייך. כשיש כבר נכסים ודירות בחשבון, היא מציעה מתוכם.",
     apply() { state.draft = PROPERTY + ", " + APARTMENT; } },
   { act: 2, hold: 4600, tap: "send", flash: "link-card",
-    cap: "סיכום לפני שמירה: נכס ודירה חדשים, קריאת פתיחה ותחילת תקופה.",
+    cap: "סיכום לפני שמירה: נכס ודירה חדשים, הקריאה הראשונה, ושאלה אחת: כל כמה חודשים מפיקים בדרך כלל חשבון לדירה.",
     apply() { state.draft = ""; ownerUpTo(8)(); } },
-  { act: 2, hold: 5400, tap: "start-month", flash: "start-choice",
-    cap: "התמונה צולמה ב־29/10, אבל השכירות מתחילה ב־1/11. הקריאה מהתמונה משמשת קריאת פתיחה לתקופה שמתחילה ב־1/11.",
-    apply() { state.start = "month"; } },
+  { act: 2, hold: 5400, tap: "hint-2", flash: "hint-choice",
+    cap: "חודשיים מסומן כברירת מחדל. זו רק הצעה: לפיה המערכת תזכיר להפיק חשבון, אבל חשבון אפשר לבקש בכל זמן ועד כל תאריך.",
+    apply() { state.hint = 2; } },
   { act: 2, hold: 5200, tap: "confirm-elec",
-    cap: "קריאת פתיחה לא שולחת דוח, כי עוד אין צריכה לדווח עליה. כשחסר משהו, המערכת אומרת מה ואיך להשלים.",
+    cap: "הקריאה הראשונה של מונה היא נקודת ההתחלה של החשבון הראשון שלו. כשחסר משהו, המערכת אומרת מה ואיך להשלים.",
     apply() { state.elecOk = true; ownerUpTo(9)(); } },
 
   /* ── Act 3 ── */
@@ -805,43 +812,46 @@ const BEATS = [
   { act: 4, hold: 2600, tap: "camera", clock: "29/10 09:19", cap: "צילום שני, מקרוב.",
     apply: ownerUpTo(15) },
   { act: 4, hold: 6200, flash: "water-proposal",
-    cap: "המערכת מציעה לשייך את מונה המים לדירה שמונה החשמל שלה קושר זה עתה. התקופה שייכת לדירה, ולכן לא נשאלת שוב.",
+    cap: "המערכת מציעה לשייך את מונה המים לדירה שמונה החשמל שלה קושר זה עתה. קצב החשבונות שייך לדירה, ולכן לא נשאל שוב.",
     apply: ownerUpTo(16) },
-  { act: 4, hold: 4200, tap: "confirm-water", cap: "לדירה שני מונים, ותקופה אחת משותפת.",
+  { act: 4, hold: 4200, tap: "confirm-water", cap: "לדירה שני מונים, וחשבון אחד יכלול את שניהם.",
     apply() { state.waterOk = true; ownerUpTo(17)(); } },
 
   /* ── Act 5 ── */
   { act: 5, hold: 3600, clock: "02/01 08:40",
     cap: "חודשיים אחר כך. הפעם נכנס הנציג, " + DELEGATE + ".",
     apply() { Object.assign(state, { screen: "landing", user: null }); } },
-  { act: 5, hold: 5600, tap: "signin", clock: "02/01 08:41", flash: "delegate-welcome",
-    cap: "הנציג מגיע ישר לחשבון של בעל הבניין. המערכת יודעת שהתקופה הסתיימה ב־01/01, ומבקשת קריאות סגירה.",
+  { act: 5, hold: 6000, tap: "signin", clock: "02/01 08:41", flash: "delegate-welcome",
+    cap: "הנציג מגיע ישר לחשבון של בעל הבניין. בכניסה הראשונה של היום המערכת מונה כל מונה שלא חויב חודשיים או יותר, הקצב שנקבע לדירה.",
     apply() { Object.assign(state, { screen: "chat", user: "delegate" }); delegateUpTo(1)(); } },
   { act: 5, hold: 3400, tap: "camera", clock: "02/01 08:44",
     cap: "שתי תמונות ברצף, חשמל ומים. המערכת מעבדת אותן אחת־אחת.",
     apply: delegateUpTo(2) },
-  { act: 5, hold: 7000, flash: "close-elec",
-    cap: "המונה מוכר, אז אין שאלות על נכס ודירה. הקריאה נלקחת מהמספר העליון, כפי שנקבע למונה הזה. זו הקריאה הראשונה אחרי סוף התקופה, ולכן היא מוצעת כקריאת סגירה.",
+  { act: 5, hold: 7400, flash: "reading-elec",
+    cap: "המונה מוכר, אז אין שאלות על נכס ודירה. הקריאה נלקחת מהמספר העליון, כפי שנקבע למונה הזה. החשמל לא חויב מאז 29/10, ולכן המערכת מציעה להפיק חשבון.",
     apply: delegateUpTo(3) },
-  { act: 5, hold: 5000, tap: "confirm-close-elec", flash: "close-water",
-    cap: "החיוב הוא צריכה כפול תעריף, בלי רכיבים נוספים.",
-    apply() { state.closeElec = true; delegateUpTo(4)(); } },
-  { act: 5, hold: 6000, tap: "confirm-close-water", flash: "summary",
-    cap: "התקופה נסגרת, ותקופה חדשה נפתחת מאותן קריאות.",
-    apply() { state.closeWater = true; delegateUpTo(5)(); } },
+  { act: 5, hold: 5600, tap: "later-elec", flash: "reading-water",
+    cap: "הנציג מחכה עם החשבון לקריאת המים. הקריאה נשמרת, וההצעה שנדחתה נרשמת: אם לא יופק חשבון, היא תופיע בתזכורת של סוף החודש.",
+    apply() { state.elecAnswer = "later"; delegateUpTo(4)(); } },
+  { act: 5, hold: 6400, tap: "bill-water", flash: "bill-card",
+    cap: "גם המים לא חויבו מאז 29/10. הפעם הנציג מפיק חשבון: לכל מונה קריאת התחלה וקריאת סוף, צריכה וסכום. החיוב הוא צריכה כפול תעריף, בלי רכיבים נוספים.",
+    apply() { state.waterAnswer = "bill"; delegateUpTo(5)(); } },
+  { act: 5, hold: 6000, tap: "confirm-bill", flash: "bill-saved",
+    cap: "החשבון נשמר. החשבון הבא של כל מונה יתחיל בדיוק איפה שהזה נגמר, כך ששום קריאה לא נספרת פעמיים ואף אחת לא נשמטת.",
+    apply() { state.billOk = true; delegateUpTo(6)(); } },
 
   /* ── Act 6 ── */
   { act: 6, hold: 5600, clock: "02/01 08:47", scroll: "top", flash: "thread",
     cap: "תיבת הדואר של בעל הבניין. נושא המייל קבוע לכל דירה, ולכן כל המיילים שלה מקובצים לשיחה אחת.",
     apply() { state.screen = "inbox"; } },
   { act: 6, hold: 5000, tap: "thread", scroll: "attachment",
-    cap: "מייל לכל קריאת סגירה, של החשמל ושל המים. גם המיילים של התקופות הבאות ייכנסו לאותה שיחה.",
+    cap: "מייל אחד לכל חשבון, והדוח מצורף אליו. גם הדוחות של החשבונות הבאים ייכנסו לאותה שיחה.",
     apply() { state.screen = "thread"; } },
   { act: 6, hold: 5200, tap: "attachment", scroll: "top",
-    cap: "הדוח: תעריפים, קריאות כניסה ויציאה, צריכה וחיוב לכל מונה.",
+    cap: "הדוח: תעריפים, קריאות התחלה וסוף, צריכה וחיוב לכל מונה.",
     apply() { state.screen = "pdf"; } },
   { act: 6, hold: 6000, scroll: "pdf-total", flash: "pdf-total",
-    cap: "הדוח נשלח פעם אחת, כשהתקופה נסגרה ושני המונים מתומחרים.",
+    cap: "הדוח נשלח פעם אחת, כשהחשבון נשמר ושני המונים בו מתומחרים.",
     apply() {} }
 ];
 
@@ -875,12 +885,11 @@ function render() {
 
 function readoutValues() {
   const meters = (state.elecOk ? 1 : 0) + (state.waterOk ? 1 : 0);
-  const closed = (state.closeElec ? 1 : 0) + (state.closeWater ? 1 : 0);
-  const bill = state.closeElec && state.closeWater
-    ? shekels(cost("elec", READINGS.elec) + cost("water", READINGS.water)) : null;
+  const later = (state.elecAnswer ? 1 : 0) + (state.waterAnswer ? 1 : 0);
+  const bill = state.billOk ? shekels(billTotal()) : null;
   return {
     meters: String(meters),
-    readings: String(meters + closed),
+    readings: String(meters + later),
     tariffs: state.tariffsOk ? "נשמרו" : null,
     bill
   };
@@ -896,7 +905,7 @@ function buildScript() {
           '<div><dt>מונים</dt><dd data-r="meters"></dd></div>' +
           '<div><dt>קריאות</dt><dd data-r="readings"></dd></div>' +
           '<div><dt>תעריפים</dt><dd data-r="tariffs"></dd></div>' +
-          '<div><dt>חיוב לתקופה</dt><dd data-r="bill"></dd></div>' +
+          '<div><dt>חיוב בחשבון</dt><dd data-r="bill"></dd></div>' +
         "</dl></div></section>").join("");
   scriptEl.querySelectorAll(".act .head").forEach((head, i) =>
     head.addEventListener("click", () => seekTo(BEATS.findIndex(b => b.act === i), true)));

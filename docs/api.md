@@ -20,7 +20,7 @@ resolving the JWT's email to an account ([Sign-in](sign-in.md#accounts-and-roles
   400 `invalid_request`. Today's response also carries `earlier_failed`, the photos of earlier
   days still marked failed, read by a filtered query of the address's messages; it is empty for
   an earlier day. An account's first load adds a welcome, and a day's first load may add a
-  greeting ([Period lifecycle](domain-rules.md#period-lifecycle)).
+  greeting ([Bill lifecycle](domain-rules.md#bill-lifecycle)).
 - `POST /turn` — one user action, exactly one of `{"text"}`, `{"image", "media_type", "note"?}`
   with a base64 JPEG or PNG of at most 4 MiB, or `{"choice": {"pending", "version", "option"}}`
   naming the card's pending item, its version and one of its options, or `{"retry"}` naming a

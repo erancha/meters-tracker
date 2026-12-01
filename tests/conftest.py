@@ -19,7 +19,7 @@ KEYED_BY_PK_AND_SK = [
     "properties",
     "apartments",
     "meters",
-    "periods",
+    "bills",
     "readings",
     "tariffs",
     "pending",

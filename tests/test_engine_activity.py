@@ -21,12 +21,12 @@ def _photo(kit):
 
 
 def _known_electric_meter(kit):
-    apartment = kit.apartment(start="2026-10-01")
+    apartment = kit.apartment()
     kit.meter(
         apartment,
         "E-392",
         "electricity",
-        [reading("2026-10-01", 392000, opens="2026-10-01")],
+        [reading("2026-10-01", 392000)],
         display_choice=0,
     )
 
@@ -66,7 +66,7 @@ def test_a_photo_of_an_unknown_meter_is_awaiting_through_the_link_questions(env,
         "property": None,
     }
     kit.say("לאונר 18, דירה קדמית")
-    kit.choose("start_today")
+    kit.choose("hint_2")
     kit.choose("confirm")
     assert _photo(kit)["reading"] == {
         "state": "saved",
@@ -99,8 +99,8 @@ def test_a_statement_photo_is_dropped_before_its_tariffs_card(env, ddb):
 
 def test_an_unreadable_photo_replaced_by_its_retake_is_dropped(env, ddb):
     kit = Kit()
-    apartment = kit.apartment(start="2026-10-01")
-    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000, opens="2026-10-01")])
+    apartment = kit.apartment()
+    kit.meter(apartment, "W-1250", "water", [reading("2026-10-01", 1000)])
     kit.send_photo(water(None, unreadable=True))
     kit.send_photo(water(1250))
     first, retake = _photos(kit)

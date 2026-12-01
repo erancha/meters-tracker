@@ -16,16 +16,18 @@ Core pieces:
 - EXPECTED and the listings after it: every case whose outcome is not its answer's default,
   with the outcome it must have; a combination that is not legal is listed with its refusal,
   never skipped
-- the invariants every confirmed correction must leave, units conserved among them: each stretch
-  between two consecutive readings of a meter is billed in exactly one period, or in none when
-  a reset or a vacate lies between them
-- carry_on: past each correction, a later photo of every live meter and the close, each checked
-  to have happened, so a fault that shows only on the next photo is caught
+- the invariants every confirmed correction must leave, units conserved among them: a meter's
+  bills chain from one end reading to the next start, each line's units are its stretch's, and
+  each stretch between two consecutive counted readings of a meter is billed at most once
+- carry_on: past each correction, a later photo of every live meter and a bill of the
+  apartment, each checked to have happened, so a fault that shows only on the next photo or the
+  next bill is caught; after it every stretch is billed exactly once
 """
 
 import copy
 import itertools
 import random
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -44,24 +46,23 @@ from engine_kit import Kit, choice, electricity, options, statement, water
 from moto.core import DEFAULT_ACCOUNT_ID
 from moto.ses.models import ses_backends
 
-from common import account, corrections, report, texts
+from common import account, billing, corrections, report, texts
 from common.access import DELEGATE, OWNER, User
 from common.account import Account
 from common.corrections import DELETES
-from common.dates import next_day
-from common.fields import FIELDS
+from common.fields import FIELDS, PREPAID_FIELDS
 from common.fields import parse_target as fields_target
 from common.flows import FAILURE_FIELDS, CardGone, card_text
 from common.flows import correction as correction_flow
 from common.model import IntentResult, Operation
 from common.paging import scan_all
-from common.periods import figures, flags_in_order, period_end, period_readings
-from common.store import Store
+from common.store import Store, reading_key
 
 pytestmark = pytest.mark.matrix
 
+
 TODAY = date(2026, 8, 20)
-# Past the end of every seeded open period, so the photos there offer the close.
+# Past every seeded reading, so the later photos are dated after each meter's billing start.
 LATER = date(2026, 9, 5)
 NOT_UNDERSTOOD = "לא הבנתי"
 
@@ -70,20 +71,30 @@ NOT_UNDERSTOOD = "לא הבנתי"
 # Account states
 
 
-def _reading(serial, day, value, opens=None, closes=None):
+def _reading(serial, day, value):
     return {
         "date": day,
         "seq": f"{day}T08:00:00",
         "value": value,
         "image_key": f"seed/{serial}/{day}",
         "recorded_by": "seed",
-        "opens_period": opens,
-        "closes_period": closes,
         "resets": False,
     }
 
 
-def _meter(serial, apartment_id, meter_type, display_choice=None, retired_at=None, replaces=None):
+def _key(serial, day) -> str:
+    return reading_key(day, f"{day}T08:00:00")
+
+
+def _meter(
+    serial,
+    apartment_id,
+    meter_type,
+    display_choice=None,
+    retired_at=None,
+    replaces=None,
+    billed_to=None,
+):
     return {
         "serial": serial,
         "apartment_id": apartment_id,
@@ -93,20 +104,22 @@ def _meter(serial, apartment_id, meter_type, display_choice=None, retired_at=Non
         "retired_at": retired_at,
         "former_serials": [],
         "replaces": replaces,
+        "billed_to": billed_to,
     }
 
 
-def _period(start, closed_on=None, months=2):
-    return {"start": start, "months": months, "closed_on": closed_on, "last_reminded_on": None}
-
-
-def _apartment(apartment_id, property_id, name, start):
+def _apartment(apartment_id, property_id, name, vacant=False):
     return {
         "id": apartment_id,
         "property_id": property_id,
         "name": name,
-        "period_start": start,
-        "period_months": 2,
+        # The longest hint, so the walk's photos save with no bill suggestion.
+        "hint_months": 24,
+        # No prepaid amounts, so a bill's figures stay its consumption's cost.
+        "prepaid_electricity": None,
+        "prepaid_water": None,
+        "vacant": vacant,
+        "bill_declined_on": None,
     }
 
 
@@ -118,35 +131,38 @@ TARIFF = {
 }
 
 
-def _base(periods, readings, meters=None) -> Account:
+def _base(readings, meters=None, bills=(), vacant=False) -> Account:
     """One property and apartment with a water meter W and an electricity meter E."""
     return Account(
         properties=[{"id": "p1", "name": "הגפן 7"}],
-        apartments=[_apartment("a1", "p1", "עורף", periods[0]["start"])],
+        apartments=[_apartment("a1", "p1", "עורף", vacant)],
         meters=meters or [_meter("W", "a1", "water"), _meter("E", "a1", "electricity", 0)],
         readings=readings,
-        periods={"a1": periods},
         tariffs=[dict(TARIFF)],
         delegates=[],
+        bills={"a1": list(bills)},
     )
 
 
 def _open_readings(serial, base):
     return [
-        _reading(serial, "2026-07-01", base, opens="2026-07-01"),
+        _reading(serial, "2026-07-01", base),
         _reading(serial, "2026-07-20", base + 30),
         _reading(serial, "2026-08-10", base + 60),
     ]
 
 
+# The day the seeded bill starts and the day it ends.
+BILL_START, BILL_END = "2026-05-01", "2026-06-30"
+
+
 def _history_readings(serial, base, vacated=False):
-    """Two periods: May-June closed on 2026-06-30, whose closing row opens July-August unless the
+    """May and June, which the seeded bill covers, then July and August unbilled unless the
     apartment was vacated."""
-    shared = None if vacated else "2026-07-01"
     rows = [
-        _reading(serial, "2026-05-01", base, opens="2026-05-01"),
+        _reading(serial, BILL_START, base),
         _reading(serial, "2026-05-20", base + 30),
-        _reading(serial, "2026-06-30", base + 60, opens=shared, closes="2026-05-01"),
+        _reading(serial, BILL_END, base + 60),
     ]
     if not vacated:
         rows += [
@@ -156,40 +172,77 @@ def _history_readings(serial, base, vacated=False):
     return rows
 
 
+def _bill_line(serial, meter_type, price, units):
+    return {
+        "serial": serial,
+        "type": meter_type,
+        "start": _key(serial, BILL_START),
+        "end": _key(serial, BILL_END),
+        "units": units,
+        "price": price,
+        "amount": billing.charge(units, price),
+        "tariff_changed": False,
+        "prepaid": None,
+        "allowance": None,
+    }
+
+
+def _seeded_bill(water_units=60):
+    """W and E billed from BILL_START to BILL_END, its report sent the day after; E's line
+    counts 60 units."""
+    lines = [
+        _bill_line("W", "water", TARIFF["water_per_m3"], water_units),
+        _bill_line("E", "electricity", TARIFF["electricity_per_kwh"], 60),
+    ]
+    return {
+        "created": "2026-07-01T09:00:00.000000_0001",
+        "meters": lines,
+        **billing.sums(lines),
+        "report_sent_at": "2026-07-01T09:00:05.000000_0002",
+    }
+
+
+def _billed_meters():
+    end = _key("W", BILL_END)
+    return [
+        _meter("W", "a1", "water", billed_to=end),
+        _meter("E", "a1", "electricity", 0, billed_to=end),
+    ]
+
+
 def _open(_) -> Account:
-    return _base(
-        [_period("2026-07-01")],
-        {"W": _open_readings("W", 100), "E": _open_readings("E", 5000)},
-    )
+    return _base({"W": _open_readings("W", 100), "E": _open_readings("E", 5000)})
 
 
-def _closed_next(_) -> Account:
+def _billed(_) -> Account:
+    """The history billed through BILL_END, W reset to 3 at its 20/05 reading inside the bill, so
+    the bill counts W's 30 units after the reset."""
+    water = _history_readings("W", 10)
+    water[1].update(value=3, resets=True)
+    for row, value in zip(water[2:], (33, 63, 93), strict=True):
+        row["value"] = value
     return _base(
-        [_period("2026-05-01", "2026-06-30"), _period("2026-07-01")],
-        {"W": _history_readings("W", 10), "E": _history_readings("E", 5000)},
+        {"W": water, "E": _history_readings("E", 5000)},
+        _billed_meters(),
+        [_seeded_bill(water_units=30)],
     )
 
 
 def _vacant(_) -> Account:
     return _base(
-        [_period("2026-05-01", "2026-06-30")],
         {"W": _history_readings("W", 10, True), "E": _history_readings("E", 5000, True)},
+        _billed_meters(),
+        [_seeded_bill()],
+        vacant=True,
     )
 
 
 def _replaced(_) -> Account:
-    """O was replaced by N on 2026-07-20, within the open period."""
+    """O was replaced by N on 2026-07-20; neither was billed."""
     return _base(
-        [_period("2026-07-01")],
         {
-            "O": [
-                _reading("O", "2026-07-01", 100, opens="2026-07-01"),
-                _reading("O", "2026-07-15", 120),
-            ],
-            "N": [
-                _reading("N", "2026-07-20", 5, opens="2026-07-01"),
-                _reading("N", "2026-08-10", 25),
-            ],
+            "O": [_reading("O", "2026-07-01", 100), _reading("O", "2026-07-15", 120)],
+            "N": [_reading("N", "2026-07-20", 5), _reading("N", "2026-08-10", 25)],
             "E": _open_readings("E", 5000),
         },
         [
@@ -204,14 +257,10 @@ def _merge(_) -> Account:
     """Beside the open state's apartment, whose W replaced R, another property's apartment with an
     electricity meter: a serial, an apartment, a property and names to merge into."""
     state = _base(
-        [_period("2026-07-01")],
         {
-            "R": [
-                _reading("R", "2026-07-01", 100, opens="2026-07-01"),
-                _reading("R", "2026-07-08", 110),
-            ],
+            "R": [_reading("R", "2026-07-01", 100), _reading("R", "2026-07-08", 110)],
             "W": [
-                _reading("W", "2026-07-12", 0, opens="2026-07-01"),
+                _reading("W", "2026-07-12", 0),
                 _reading("W", "2026-07-20", 30),
                 _reading("W", "2026-08-10", 60),
             ],
@@ -226,8 +275,8 @@ def _merge(_) -> Account:
         ],
     )
     state.properties.append({"id": "p2", "name": "לאונר 18"})
-    state.apartments.append(_apartment("a2", "p2", "קדמית", "2026-07-01"))
-    state.periods["a2"] = [_period("2026-07-01")]
+    state.apartments.append(_apartment("a2", "p2", "קדמית"))
+    state.bills["a2"] = []
     return state
 
 
@@ -263,28 +312,26 @@ class State:
     other_meter: str
 
 
-def _targets(meter, reading, period, apartment="a1"):
+def _targets(meter, reading, apartment="a1"):
     return {
         "property": "p1",
         "apartment": apartment,
         "meter": meter,
         "reading": reading,
-        "period": period,
         "tariff": TARIFF["effective_date"],
     }
 
 
+# billed targets a reading inside the bill's stretch, edge the bill's end reading.
 STATES = {
-    "open": State(_open, _targets("W", _rid("W", "2026-07-20"), "a1|2026-07-01"), "E"),
-    "closed_next": State(
-        _closed_next, _targets("E", _rid("W", "2026-05-20"), "a1|2026-05-01"), "E"
-    ),
-    "shared_row": State(_closed_next, _targets("W", _rid("W", "2026-06-30"), "a1|2026-07-01"), "E"),
-    "replaced": State(_replaced, _targets("N", _rid("N", "2026-07-20"), "a1|2026-07-01"), "O"),
-    "merge_target": State(_merge, _targets("W", _rid("W", "2026-07-20"), "a1|2026-07-01"), "R"),
-    "vacant": State(_vacant, _targets("E", _rid("W", "2026-05-20"), "a1|2026-05-01"), "E"),
-    "no_tariff": State(_no_tariff, _targets("E", _rid("W", "2026-07-20"), "a1|2026-07-01"), "E"),
-    "delegate": State(_with_delegate, _targets("W", _rid("W", "2026-08-10"), "a1|2026-07-01"), "E"),
+    "open": State(_open, _targets("W", _rid("W", "2026-07-20")), "E"),
+    "billed": State(_billed, _targets("E", _rid("W", "2026-05-20")), "E"),
+    "edge": State(_billed, _targets("W", _rid("W", BILL_END)), "E"),
+    "replaced": State(_replaced, _targets("N", _rid("N", "2026-07-20")), "O"),
+    "merge_target": State(_merge, _targets("W", _rid("W", "2026-07-20")), "R"),
+    "vacant": State(_vacant, _targets("E", _rid("W", "2026-05-20")), "E"),
+    "no_tariff": State(_no_tariff, _targets("E", _rid("W", "2026-07-20")), "E"),
+    "delegate": State(_with_delegate, _targets("W", _rid("W", "2026-08-10")), "E"),
 }
 
 
@@ -334,10 +381,9 @@ CARDS = (
     "link",
     "property_near",
     "apartment_near",
-    "period_change",
+    "bill",
     "tariffs",
     "tariffs_ask",
-    "close",
     "question",
     "correction",
     "behind",
@@ -399,7 +445,7 @@ def _value_for(op: Op, state_name: str, seeded: Account, index) -> str | None:
     if key == ("reading", "serial"):
         return state.other_meter
     if key == ("reading", "resets"):
-        return "true"
+        return "false" if record["resets"] else "true"
     if key == ("meter", "serial"):
         return "R" if state_name == "merge_target" else "NEW1"
     if key == ("meter", "type"):
@@ -418,22 +464,10 @@ def _value_for(op: Op, state_name: str, seeded: Account, index) -> str | None:
         return "קדמית" if state_name == "merge_target" else "סלון"
     if key == ("apartment", "property"):
         return "p2" if state_name == "merge_target" else "p1"
-    if key in (("apartment", "months"), ("period", "months")):
+    if key == ("apartment", "hint_months"):
         return "3"
-    if key == ("period", "start"):
-        return next_day(record["start"])
-    if key == ("period", "closed_on"):
-        return None if record["closed_on"] is not None else "2026-08-15"
-    if key == ("period", "closing"):
-        serial = target_reading_serial(state_name)
-        if serial not in seeded.readings:
-            return None
-        start = record["start"]
-        rows = seeded.readings[serial]
-        inside = [r for r in rows if r["date"] >= start and r["closes_period"] != start]
-        return account.reading_id(serial, inside[min(1, len(inside) - 1)]) if inside else None
-    if key == ("period", "vacant"):
-        return "false" if state_name == "vacant" else "true"
+    if key in (("apartment", "prepaid_electricity"), ("apartment", "prepaid_water")):
+        return "300"
     if key == ("tariff", "electricity_price"):
         return "0.7"
     if key == ("tariff", "water_price"):
@@ -453,6 +487,7 @@ INVALID = {
     "future_date": "מחר",
     "optional_date": "31/12",
     "months": "99",
+    "prepaid": "-5",
     "name": " ",
     "price": "-1",
     "meter_type": "gas",
@@ -468,17 +503,10 @@ UNKNOWN_IDS = {
     "apartment": "zz",
     "meter": "ZZ",
     "reading": _rid("W", "2001-01-01"),
-    "period": "a1|2001-01-01",
     "tariff": "2001-01-01",
     "delegate": "nobody@x.com",
     "photo": "2001-01-01T00:00:00.000000_0000",
 }
-
-
-def target_reading_serial(state_name: str) -> str:
-    """The meter of the reading the state's operations target: a period's other closing reading
-    is chosen among its readings."""
-    return STATES[state_name].targets["reading"].partition("|")[0]
 
 
 def _target_id(op: Op, state_name: str, index, photo_at=None) -> str:
@@ -510,154 +538,129 @@ DEFAULTS = {
 # Key: (operation name, state, answer); "*" in the answer stands for every answer with a valid
 # value. Value: the outcome, a texts function's name for a refusal.
 EXPECTED: dict[tuple[str, str, str], str] = {
-    ("apartment.property", "closed_next", "*"): "nothing_to_correct",
+    ("apartment.property", "billed", "*"): "nothing_to_correct",
     ("apartment.property", "delegate", "*"): "nothing_to_correct",
+    ("apartment.property", "edge", "*"): "nothing_to_correct",
     ("apartment.property", "no_tariff", "*"): "nothing_to_correct",
     ("apartment.property", "open", "*"): "nothing_to_correct",
     ("apartment.property", "replaced", "*"): "nothing_to_correct",
-    ("apartment.property", "shared_row", "*"): "nothing_to_correct",
     ("apartment.property", "vacant", "*"): "nothing_to_correct",
-    ("delegate.address", "closed_next", "*"): "unknown_delegate",
-    ("delegate.address", "closed_next", "invalid"): "unknown_delegate",
-    ("delegate.address", "closed_next", "missing"): "unknown_delegate",
-    ("delegate.address", "closed_next", "unknown_id"): "unknown_delegate",
-    ("delegate.address", "closed_next", "unknown_field"): "unknown_delegate",
+    ("delegate.address", "billed", "*"): "unknown_delegate",
+    ("delegate.address", "billed", "invalid"): "unknown_delegate",
+    ("delegate.address", "billed", "missing"): "unknown_delegate",
+    ("delegate.address", "billed", "unknown_field"): "unknown_delegate",
+    ("delegate.address", "billed", "unknown_id"): "unknown_delegate",
     ("delegate.address", "delegate", "unknown_id"): "unknown_delegate",
+    ("delegate.address", "edge", "*"): "unknown_delegate",
+    ("delegate.address", "edge", "invalid"): "unknown_delegate",
+    ("delegate.address", "edge", "missing"): "unknown_delegate",
+    ("delegate.address", "edge", "unknown_field"): "unknown_delegate",
+    ("delegate.address", "edge", "unknown_id"): "unknown_delegate",
     ("delegate.address", "merge_target", "*"): "unknown_delegate",
     ("delegate.address", "merge_target", "invalid"): "unknown_delegate",
     ("delegate.address", "merge_target", "missing"): "unknown_delegate",
-    ("delegate.address", "merge_target", "unknown_id"): "unknown_delegate",
     ("delegate.address", "merge_target", "unknown_field"): "unknown_delegate",
+    ("delegate.address", "merge_target", "unknown_id"): "unknown_delegate",
     ("delegate.address", "no_tariff", "*"): "unknown_delegate",
     ("delegate.address", "no_tariff", "invalid"): "unknown_delegate",
     ("delegate.address", "no_tariff", "missing"): "unknown_delegate",
-    ("delegate.address", "no_tariff", "unknown_id"): "unknown_delegate",
     ("delegate.address", "no_tariff", "unknown_field"): "unknown_delegate",
+    ("delegate.address", "no_tariff", "unknown_id"): "unknown_delegate",
     ("delegate.address", "open", "*"): "unknown_delegate",
     ("delegate.address", "open", "invalid"): "unknown_delegate",
     ("delegate.address", "open", "missing"): "unknown_delegate",
-    ("delegate.address", "open", "unknown_id"): "unknown_delegate",
     ("delegate.address", "open", "unknown_field"): "unknown_delegate",
+    ("delegate.address", "open", "unknown_id"): "unknown_delegate",
     ("delegate.address", "replaced", "*"): "unknown_delegate",
     ("delegate.address", "replaced", "invalid"): "unknown_delegate",
     ("delegate.address", "replaced", "missing"): "unknown_delegate",
-    ("delegate.address", "replaced", "unknown_id"): "unknown_delegate",
     ("delegate.address", "replaced", "unknown_field"): "unknown_delegate",
-    ("delegate.address", "shared_row", "*"): "unknown_delegate",
-    ("delegate.address", "shared_row", "invalid"): "unknown_delegate",
-    ("delegate.address", "shared_row", "missing"): "unknown_delegate",
-    ("delegate.address", "shared_row", "unknown_id"): "unknown_delegate",
-    ("delegate.address", "shared_row", "unknown_field"): "unknown_delegate",
+    ("delegate.address", "replaced", "unknown_id"): "unknown_delegate",
     ("delegate.address", "vacant", "*"): "unknown_delegate",
     ("delegate.address", "vacant", "invalid"): "unknown_delegate",
     ("delegate.address", "vacant", "missing"): "unknown_delegate",
-    ("delegate.address", "vacant", "unknown_id"): "unknown_delegate",
     ("delegate.address", "vacant", "unknown_field"): "unknown_delegate",
-    ("delete-apartment", "closed_next", "*"): "apartment_holds_meters",
+    ("delegate.address", "vacant", "unknown_id"): "unknown_delegate",
+    ("delete-apartment", "billed", "*"): "apartment_holds_meters",
     ("delete-apartment", "delegate", "*"): "apartment_holds_meters",
+    ("delete-apartment", "edge", "*"): "apartment_holds_meters",
     ("delete-apartment", "merge_target", "*"): "apartment_holds_meters",
     ("delete-apartment", "no_tariff", "*"): "apartment_holds_meters",
     ("delete-apartment", "open", "*"): "apartment_holds_meters",
     ("delete-apartment", "replaced", "*"): "apartment_holds_meters",
-    ("delete-apartment", "shared_row", "*"): "apartment_holds_meters",
     ("delete-apartment", "vacant", "*"): "apartment_holds_meters",
-    ("delete-property", "closed_next", "*"): "property_holds_apartments",
+    ("delete-meter", "billed", "*"): "billed_meter_locked",
+    ("delete-meter", "edge", "*"): "billed_meter_locked",
+    ("delete-meter", "vacant", "*"): "billed_meter_locked",
+    ("delete-property", "billed", "*"): "property_holds_apartments",
     ("delete-property", "delegate", "*"): "property_holds_apartments",
+    ("delete-property", "edge", "*"): "property_holds_apartments",
     ("delete-property", "merge_target", "*"): "property_holds_apartments",
     ("delete-property", "no_tariff", "*"): "property_holds_apartments",
     ("delete-property", "open", "*"): "property_holds_apartments",
     ("delete-property", "replaced", "*"): "property_holds_apartments",
-    ("delete-property", "shared_row", "*"): "property_holds_apartments",
     ("delete-property", "vacant", "*"): "property_holds_apartments",
+    ("delete-reading", "edge", "*"): "billed_reading_locked",
     ("delete-tariff", "no_tariff", "*"): "unknown_record",
-    ("meter.apartment", "closed_next", "*"): "nothing_to_correct",
+    ("meter.apartment", "billed", "*"): "nothing_to_correct",
     ("meter.apartment", "delegate", "*"): "nothing_to_correct",
+    ("meter.apartment", "edge", "*"): "nothing_to_correct",
     ("meter.apartment", "no_tariff", "*"): "nothing_to_correct",
     ("meter.apartment", "open", "*"): "nothing_to_correct",
     ("meter.apartment", "replaced", "*"): "nothing_to_correct",
-    ("meter.apartment", "shared_row", "*"): "nothing_to_correct",
     ("meter.apartment", "vacant", "*"): "nothing_to_correct",
     ("meter.display", "delegate", "*"): "single_counter_display",
+    ("meter.display", "edge", "*"): "single_counter_display",
     ("meter.display", "merge_target", "*"): "single_counter_display",
     ("meter.display", "open", "*"): "single_counter_display",
     ("meter.display", "replaced", "*"): "single_counter_display",
-    ("meter.display", "shared_row", "*"): "single_counter_display",
-    ("meter.retired_at", "closed_next", "missing"): "nothing_to_correct",
+    ("meter.retired_at", "billed", "missing"): "nothing_to_correct",
     ("meter.retired_at", "delegate", "missing"): "nothing_to_correct",
+    ("meter.retired_at", "edge", "missing"): "nothing_to_correct",
     ("meter.retired_at", "merge_target", "missing"): "nothing_to_correct",
     ("meter.retired_at", "no_tariff", "missing"): "nothing_to_correct",
     ("meter.retired_at", "open", "missing"): "nothing_to_correct",
     ("meter.retired_at", "replaced", "missing"): "nothing_to_correct",
-    ("meter.retired_at", "shared_row", "missing"): "nothing_to_correct",
     ("meter.retired_at", "vacant", "missing"): "nothing_to_correct",
-    ("meter.type", "closed_next", "*"): "live_meter_exists",
+    ("meter.type", "billed", "*"): "live_meter_exists",
     ("meter.type", "delegate", "*"): "live_meter_exists",
+    ("meter.type", "edge", "*"): "live_meter_exists",
     ("meter.type", "merge_target", "*"): "live_meter_exists",
     ("meter.type", "no_tariff", "*"): "live_meter_exists",
     ("meter.type", "open", "*"): "live_meter_exists",
     ("meter.type", "replaced", "*"): "live_meter_exists",
-    ("meter.type", "shared_row", "*"): "live_meter_exists",
     ("meter.type", "vacant", "*"): "live_meter_exists",
-    ("period.closed_on", "closed_next", "missing"): "card",
-    ("period.closed_on", "delegate", "*"): "closed_on_follows_readings",
-    ("period.closed_on", "delegate", "missing"): "nothing_to_correct",
-    ("period.closed_on", "merge_target", "*"): "closed_on_follows_readings",
-    ("period.closed_on", "merge_target", "missing"): "nothing_to_correct",
-    ("period.closed_on", "no_tariff", "*"): "closed_on_follows_readings",
-    ("period.closed_on", "no_tariff", "missing"): "nothing_to_correct",
-    ("period.closed_on", "open", "*"): "closed_on_follows_readings",
-    ("period.closed_on", "open", "missing"): "nothing_to_correct",
-    ("period.closed_on", "replaced", "*"): "closed_on_follows_readings",
-    ("period.closed_on", "replaced", "missing"): "nothing_to_correct",
-    ("period.closed_on", "shared_row", "*"): "closed_on_follows_readings",
-    ("period.closed_on", "shared_row", "missing"): "nothing_to_correct",
-    ("period.closed_on", "vacant", "missing"): "card",
-    # E's earlier reading closes May-June, which leaves its 30/06 reading counted in July-August.
-    ("period.closing", "closed_next", "*"): "reading_outside_period",
-    ("period.closing", "delegate", "*"): "no_closing_reading",
-    ("period.closing", "merge_target", "*"): "no_closing_reading",
-    ("period.closing", "no_tariff", "*"): "no_closing_reading",
-    ("period.closing", "open", "*"): "no_closing_reading",
-    ("period.closing", "replaced", "*"): "no_closing_reading",
-    ("period.closing", "shared_row", "*"): "no_closing_reading",
-    ("period.closing", "vacant", "*"): "reading_stops_counting",
-    ("period.vacant", "closed_next", "*"): "vacate_next_holds_readings",
-    ("period.vacant", "delegate", "*"): "vacate_open_period",
-    ("period.vacant", "merge_target", "*"): "vacate_open_period",
-    ("period.vacant", "no_tariff", "*"): "vacate_open_period",
-    ("period.vacant", "open", "*"): "vacate_open_period",
-    ("period.vacant", "replaced", "*"): "vacate_open_period",
-    ("period.vacant", "shared_row", "*"): "vacate_open_period",
-    ("photo.kind", "closed_next", "*"): "tariffs",
-    ("photo.kind", "closed_next", "unknown_id"): "photo_not_reopenable",
-    ("photo.kind", "closed_next", "unknown_field"): "photo_help",
+    ("photo.kind", "billed", "*"): "tariffs",
+    ("photo.kind", "billed", "unknown_field"): "photo_help",
+    ("photo.kind", "billed", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "delegate", "*"): "tariffs",
-    ("photo.kind", "delegate", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "delegate", "unknown_field"): "photo_help",
+    ("photo.kind", "delegate", "unknown_id"): "photo_not_reopenable",
+    ("photo.kind", "edge", "*"): "tariffs",
+    ("photo.kind", "edge", "unknown_field"): "photo_help",
+    ("photo.kind", "edge", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "merge_target", "*"): "tariffs",
-    ("photo.kind", "merge_target", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "merge_target", "unknown_field"): "photo_help",
+    ("photo.kind", "merge_target", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "no_tariff", "*"): "tariffs",
-    ("photo.kind", "no_tariff", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "no_tariff", "unknown_field"): "photo_help",
+    ("photo.kind", "no_tariff", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "open", "*"): "tariffs",
-    ("photo.kind", "open", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "open", "unknown_field"): "photo_help",
+    ("photo.kind", "open", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "replaced", "*"): "tariffs",
-    ("photo.kind", "replaced", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "replaced", "unknown_field"): "photo_help",
-    ("photo.kind", "shared_row", "*"): "tariffs",
-    ("photo.kind", "shared_row", "unknown_id"): "photo_not_reopenable",
-    ("photo.kind", "shared_row", "unknown_field"): "photo_help",
+    ("photo.kind", "replaced", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "vacant", "*"): "tariffs",
-    ("photo.kind", "vacant", "unknown_id"): "photo_not_reopenable",
     ("photo.kind", "vacant", "unknown_field"): "photo_help",
+    ("photo.kind", "vacant", "unknown_id"): "photo_not_reopenable",
     ("property.name", "merge_target", "*"): "duplicate_property",
-    ("reading.serial", "closed_next", "*"): "same_day_clash",
+    ("reading.date", "edge", "*"): "billed_reading_locked",
+    ("reading.serial", "billed", "*"): "billed_reset_locked",
     ("reading.serial", "delegate", "*"): "same_day_clash",
+    ("reading.serial", "edge", "*"): "billed_reading_locked",
     ("reading.serial", "no_tariff", "*"): "same_day_clash",
     ("reading.serial", "open", "*"): "same_day_clash",
-    ("reading.serial", "shared_row", "*"): "reading_outside_period+same_day_clash",
     ("reading.serial", "vacant", "*"): "same_day_clash",
     ("tariff.effective_date", "no_tariff", "*"): "unknown_record",
     ("tariff.effective_date", "no_tariff", "invalid"): "unknown_record",
@@ -751,26 +754,6 @@ def _sent() -> int:
     return len(ses_backends[DEFAULT_ACCOUNT_ID][REGION].sent_messages)
 
 
-@dataclass(frozen=True)
-class Outbox:
-    """The mail state a confirmation starts from: the emails sent so far and the periods whose
-    report is due, as (apartment id, period start)."""
-
-    sent: int
-    due: frozenset[tuple[str, str]]
-
-
-def _outbox(run: "Run") -> Outbox:
-    stored = run.load()
-    due = frozenset(
-        (apartment_id, p["start"])
-        for apartment_id, periods in stored.periods.items()
-        for p in periods
-        if not report.missing(run.kit.engine, run.user, apartment_id, p)
-    )
-    return Outbox(_sent(), due)
-
-
 # ---------------------------------------------------------------------------------------------
 # Running a case
 
@@ -788,7 +771,7 @@ class Run:
         self.user = owner(self.index)
         self.kit = Kit(today=TODAY, user=self.user, store=world.store, ses=world.ses)
         self.seeded = STATES[case.state].build(self.index)
-        empty = Account([], [], [], {}, {}, [], [])
+        empty = Account([], [], [], {}, [], [], {})
         self.kit.store.apply(self.user.account, account.diff(empty, self.seeded))
         for d in self.seeded.delegates:
             self.kit.store.access_put_if_absent(d["email"], d["account"], DELEGATE)
@@ -885,99 +868,116 @@ def _same(a: Account, b: Account) -> bool:
     return account.diff(a, b).size() == 0
 
 
-def _vacate_between(periods: list, first: str, second: str) -> bool:
-    """True when a period of the list closes on a day from first up to but not including second,
-    and no period starts the day after that close: a vacate between the two days, across which
-    units bill to nobody."""
-    starts = {p["start"] for p in periods}
-    return any(
-        p["closed_on"] is not None
-        and first <= p["closed_on"] < second
-        and next_day(p["closed_on"]) not in starts
-        for p in periods
-    )
+def _key_of(reading) -> str:
+    return reading_key(reading["date"], reading["seq"])
+
+
+def _meter_lines(state: Account, meter) -> list[tuple[str, dict]]:
+    """(apartment id, line) of each bill line of the meter, oldest bill first."""
+    return [
+        (apartment_id, line)
+        for apartment_id, bills in state.bills.items()
+        for bill in sorted(bills, key=lambda b: b["created"])
+        for line in bill["meters"]
+        if line["serial"] == meter["serial"]
+    ]
 
 
 def unbilled_stretches(state: Account) -> list[str]:
-    """Each stretch between consecutive readings of a meter billed in no period or in more than
-    one; none is billed across a reset or a vacate gap, by design."""
+    """Each stretch between consecutive counted readings of a meter that more than one bill line
+    covers; a stretch across a reset is billed by neither side of it, by design."""
     faults = []
     for meter in state.meters:
-        rows = state.readings[meter["serial"]]
-        periods = state.periods[meter["apartment_id"]]
-        slices = [period_readings(rows, p) for p in periods]
+        rows = billing.counted(state.readings[meter["serial"]])
+        spans = [(line["start"], line["end"]) for _, line in _meter_lines(state, meter)]
         for a, b in itertools.pairwise(rows):
-            billed = sum(
-                1 for inside in slices for x, y in itertools.pairwise(inside) if x is a and y is b
-            )
-            if b["resets"] and billed <= 1:
-                continue
-            if billed == 0 and _vacate_between(periods, a["date"], b["date"]):
-                continue
-            if billed != 1:
+            billed = sum(1 for start, end in spans if start <= _key_of(a) and _key_of(b) <= end)
+            if billed > 1:
                 faults.append(f"{meter['serial']} {a['date']}->{b['date']} billed {billed}x")
+    return faults
+
+
+def _bill_faults(state: Account, meter) -> list[str]:
+    """A meter's bill lines chain from each end to the next start under its own apartment, name
+    readings it holds with the units, never negative, their stretch has, and its billed_to is the
+    last end."""
+    faults = []
+    serial = meter["serial"]
+    rows = state.readings[serial]
+    by_key = {_key_of(r): r for r in rows}
+    lines = _meter_lines(state, meter)
+    for apartment_id, line in lines:
+        if apartment_id != meter["apartment_id"]:
+            faults.append(f"{serial}: billed under {apartment_id}")
+        if not {line["start"], line["end"]} <= by_key.keys():
+            faults.append(f"{serial}: a bill line names a reading it lacks")
+            continue
+        units = billing.units(rows, by_key[line["start"]], by_key[line["end"]])
+        if line["units"] < 0:
+            faults.append(f"{serial}: line {line['start']} has {line['units']} units")
+        if units != line["units"]:
+            faults.append(f"{serial}: line {line['start']} has {line['units']}, not {units}")
+    for (_, earlier), (_, later) in itertools.pairwise(lines):
+        if earlier["end"] != later["start"]:
+            faults.append(f"{serial}: a bill starts at {later['start']}, not {earlier['end']}")
+    billed_to = lines[-1][1]["end"] if lines else None
+    if meter["billed_to"] != billed_to:
+        faults.append(f"{serial}: billed_to {meter['billed_to']}, its last bill ends {billed_to}")
     return faults
 
 
 def invariant_faults(state: Account) -> list[str]:
     faults = []
-    for apartment_id, periods in state.periods.items():
-        if sum(p["closed_on"] is None for p in periods) > 1:
-            faults.append(f"{apartment_id}: two open periods")
-        for p, following in itertools.pairwise(periods):
-            if p["closed_on"] is None or following["start"] < p["closed_on"]:
-                faults.append(f"{apartment_id}: {p['start']} overlaps {following['start']}")
-        for p in periods:
-            if p["closed_on"] is not None and p["closed_on"] < p["start"]:
-                faults.append(f"{apartment_id}: {p['start']} closes before it starts")
     serials = [m["serial"] for m in state.meters]
     former = [s for m in state.meters for s in m["former_serials"]]
     if len(set(serials + former)) != len(serials) + len(former):
         faults.append(f"former serials do not resolve to one meter: {serials} {former}")
     for meter in state.meters:
-        starts = {p["start"] for p in state.periods[meter["apartment_id"]]}
-        rows = state.readings[meter["serial"]]
-        for r in rows:
-            for flag in ("opens_period", "closes_period"):
-                if r[flag] is not None and r[flag] not in starts:
-                    faults.append(f"{meter['serial']} {r['date']} {flag} names no period")
-        for p in state.periods[meter["apartment_id"]]:
-            if not flags_in_order(rows, p):
-                faults.append(f"{meter['serial']} flags out of order in {p['start']}")
+        faults += _bill_faults(state, meter)
+    billed = {
+        line["serial"] for bills in state.bills.values() for b in bills for line in b["meters"]
+    }
+    faults += [f"{s}: billed but gone" for s in sorted(billed - set(serials))]
     if not faults:
         faults += unbilled_stretches(state)
     return faults
 
 
 def _shown_figures(f) -> tuple | None:
-    """The figures a card shows. A reading row also carries its failed photos, which the
-    confirmation adds after the plan, and which no figure reads."""
-    if f is None:
-        return None
-    c = f.consumption
-    ends = [(r["date"], r["value"]) for r in (c.opening, c.last)]
-    return (*ends, c.units, c.final, f.price, f.amount)
+    return None if f is None else (f.units, f.amount)
 
 
-def _figures_faults(planned, stored: Account, today) -> list[str]:
-    """Each figure on the card against the same figure computed from the stored rows."""
+def _figures_faults(planned, stored: Account) -> list[str]:
+    """Each figure on the card against the same figure read from the stored rows: a bill line's
+    as stored, an unbilled stretch's as computed from the stored readings."""
     faults = []
     meters = account.records(stored, "meter")
     for f in planned.figures:
         if f.after is None:
             continue
         meter = meters[f.serial]
-        period = {p["start"]: p for p in stored.periods[meter["apartment_id"]]}[f.start]
-        recomputed = figures(
-            meter["type"], stored.readings[f.serial], period, stored.tariffs, today
-        )
+        rows = stored.readings[f.serial]
+        if f.billed:
+            found = [
+                corrections.Figures(line["units"], line["amount"], line["allowance"])
+                for _, line in _meter_lines(stored, meter)
+                if line["start"].partition("#")[0] == f.start
+            ]
+            recomputed = found[-1]
+        else:
+            start = billing.billing_start(meter, rows)
+            # An unbilled stretch has no allowance: no bill has chosen its days yet.
+            line = billing.line(
+                meter, rows, start, billing.unbilled(meter, rows)[-1], stored.tariffs, None
+            )
+            recomputed = corrections.Figures(line.units, line.amount)
         if _shown_figures(recomputed) != _shown_figures(f.after):
             faults.append(f"{f.serial} {f.start}: card {f.after} stored {recomputed}")
     return faults
 
 
 # ---------------------------------------------------------------------------------------------
-# Past the correction: a later photo of every live meter, then a close
+# Past the correction: a later photo of every live meter, then a bill of the apartment
 
 
 def _photo(meter, value):
@@ -986,77 +986,72 @@ def _photo(meter, value):
     return electricity(value, value, label=meter["serial"])
 
 
-def _answer_photo(run: Run, card, last: bool) -> str:
-    """The answer a meter photo's card gets on its way to a saved reading: the close is taken
-    only on the apartment's last meter, so every meter has its later reading first."""
-    offered = options(card)
-    if last and "close" in offered:
-        return "close"
-    for option in ("keep_open", "confirm"):
-        if option in offered:
-            return option
-    raise AssertionError(f"{run.case.id}: photo card {card['kind']} offers {offered}")
+# The cards a later photo may meet on its way to a saved reading, and the answer each takes. A
+# jump card is among them: a state whose history is sparse, such as a vacant apartment, makes
+# the walk's photos read as implausibly high, and confirming saves them as they are; a corrected
+# hint can make a reading suggest a bill, which the walk declines, since it bills on its own.
+PHOTO_STEPS = {
+    "reading": "confirm",
+    "duplicate": "confirm",
+    "jump": "confirm",
+    "suggest_bill": "later",
+}
 
 
-# The cards a later photo may meet on its way to a saved reading. A jump card is among them: a
-# state whose history is sparse, such as a vacant apartment, makes the walk's daily photos read
-# as implausibly high, and confirming saves them as they are.
-PHOTO_STEPS = (
-    "reading",
-    "duplicate",
-    "jump",
-    "swap",
-    "propose_reclose",
-    "open_period",
-    "propose_close",
-)
-
-
-def _photograph(run: Run, meter, value, last: bool) -> bool:
-    """Sends the meter's photo and answers its own cards until it is saved; True when the close
-    was taken. A close parked for want of a reading resumes once a photo is saved: one chosen on
-    a reading's card closes then with no card, any other as a close card, which is confirmed. A
-    card of any other kind on the photo's way fails the case."""
+def _photograph(run: Run, meter, value):
+    """Sends the meter's photo and answers its own cards until it is saved. A card of any other
+    kind on the photo's way fails the case."""
     waiting = run.pending_seqs()
-    parked = {
-        i["seq"] for i in run.kit.store.pending(run.user.email) if i["kind"] == "close_period"
-    }
     run.kit.send_photo(_photo(meter, value))
     (seq,) = run.pending_seqs() - waiting
-    closed = False
     while seq in run.pending_seqs():
         item = {i["seq"]: i for i in run.kit.store.pending(run.user.email)}[seq]
         card = run.kit.engine.flow(item).card(item)
-        assert card["kind"] in PHOTO_STEPS, f"{run.case.id}: later photo met {card['kind']}"
-        answer = _answer_photo(run, card, last)
-        closed = closed or answer == "close"
-        run.choose_on(card, answer)
-    card = run.kit.card()
-    if card is not None and card["kind"] == "close":
-        run.choose_on(card, "confirm")
-        closed = True
-    elif parked - run.pending_seqs():
-        closed = True
-    return closed
+        kind = card["kind"]
+        assert kind in PHOTO_STEPS, f"{run.case.id}: later photo met {kind} {options(card)}"
+        run.choose_on(card, PHOTO_STEPS[kind])
 
 
-def _close(run: Run, apartment):
-    """Asks for the apartment's close and confirms its card."""
-    result = run.say(IntentResult(intent="close_period", name=apartment["name"]))
+def _runs_back(state: Account, apartment) -> set[str]:
+    """The serials of the apartment's meters whose unbilled stretch counts negative units, its
+    value running back with no reset: a bill leaves them out."""
+    falling = set()
+    for meter in state.meters:
+        rows = state.readings[meter["serial"]]
+        rest = billing.unbilled(meter, rows)
+        if meter["apartment_id"] != apartment["id"] or not rest:
+            continue
+        if billing.units(rows, billing.billing_start(meter, rows), rest[-1]) < 0:
+            falling.add(meter["serial"])
+    return falling
+
+
+def _bill(run: Run, apartment, falling: set[str]):
+    """Asks for a bill of the apartment's meters up to their latest readings and confirms its
+    card, every meter in falling named as left out; with no other meter to bill, the reply says
+    there is nothing to bill."""
+    result = run.say(IntentResult(intent="bill", name=apartment["name"]))
     card = result.snapshot.card
     shown = [r.text for r in result.replies]
-    assert card is not None and card["kind"] == "close", f"{run.case.id}: close gave {shown}"
-    run.choose("confirm")
+    if card is None:
+        assert falling and shown[0].startswith(texts.bill_nothing(apartment["name"], [])), shown
+        return
+    assert card["kind"] == "bill", f"{run.case.id}: bill gave {shown}"
+    named = card_text(card)
+    assert all(serial in named for serial in falling), f"{run.case.id}: {falling} not named"
+    run.choose_on(card, "confirm")
 
 
 def carry_on(run: Run, state: Account, day: date = LATER):
-    """From the stored state, apartment by apartment, a photo of every live meter dated day, or
-    its open period's last day when that is later, so the last photo offers the close; the close
-    is taken, or asked for when not offered. A meter whose photo opened the period has nothing to
-    close it on, so the close waits for it: then a second round of photos a day later closes it.
-    Then each live meter's latest reading is its last photo, those periods are closed, and the
-    invariants hold, units conserved."""
-    sent, carried = {}, set()
+    """From the stored state, apartment by apartment, a photo of every live meter dated day, then
+    a bill of the apartment, asked for by its name, so an apartment whose name another
+    property's apartment shares is not billed. Then each live meter's latest reading is its last
+    photo, every meter of a billed apartment is billed to its latest counted reading but one
+    whose value runs back with no reset, which the bill leaves out, and the invariants hold,
+    units conserved."""
+    sent, billed, falling = {}, set(), set()
+    run.kit.today = day
+    names = Counter(a["name"] for a in state.apartments)
     for apartment in state.apartments:
         live = [
             m
@@ -1065,53 +1060,31 @@ def carry_on(run: Run, state: Account, day: date = LATER):
         ]
         if not live:
             continue
-        carried.add(apartment["id"])
-        current = [p for p in state.periods[apartment["id"]] if p["closed_on"] is None]
-        run.kit.today = max([day, *(period_end(p) for p in current)])
-        _carry_round(run, apartment, live, state, sent, bool(current))
-        now = run.load()
-        day_sent = run.kit.today.isoformat()
-        if any(_open_before(p, day_sent) for p in now.periods[apartment["id"]]):
-            run.kit.today += timedelta(days=1)
-            _carry_round(run, apartment, live, now, sent, True)
+        billed.add(apartment["id"])
+        for meter in live:
+            value = state.readings[meter["serial"]][-1]["value"] + 10
+            sent[meter["serial"]] = (day.isoformat(), value)
+            _photograph(run, meter, value)
+        if names[apartment["name"]] == 1:
+            runs_back = _runs_back(run.load(), apartment)
+            falling |= runs_back
+            _bill(run, apartment, runs_back)
+        else:
+            billed.remove(apartment["id"])
     stored = run.load()
     latest = {s: (stored.readings[s][-1]["date"], stored.readings[s][-1]["value"]) for s in sent}
     assert latest == sent, run.case.id
-    unclosed = [
-        (apartment_id, p["start"])
-        for apartment_id in carried
-        for p in stored.periods[apartment_id]
-        if _open_before(p, sent_day(sent, stored, apartment_id))
+    left = [
+        m["serial"]
+        for m in stored.meters
+        if m["apartment_id"] in billed
+        and m["serial"] not in falling
+        and len(billing.counted(stored.readings[m["serial"]])) > 1
+        and billing.unbilled(m, stored.readings[m["serial"]])
     ]
-    assert not unclosed, f"{run.case.id}: open after the close: {unclosed}"
+    assert not left, f"{run.case.id}: unbilled after the bill: {left}"
     faults = invariant_faults(stored)
     assert not faults, f"{run.case.id} after the later photos: {faults}"
-
-
-def _carry_round(run: Run, apartment, live: list, state: Account, sent: dict, close: bool):
-    """A photo of each live meter, dated the kit's today; the close when close is set."""
-    closed = False
-    for position, meter in enumerate(live):
-        value = state.readings[meter["serial"]][-1]["value"] + 10
-        sent[meter["serial"]] = (run.kit.today.isoformat(), value)
-        last = position == len(live) - 1
-        closed = _photograph(run, meter, value, last) or closed
-    if close and not closed:
-        _close(run, apartment)
-
-
-def _open_before(period, day: str) -> bool:
-    return period["closed_on"] is None and period["start"] < day
-
-
-def sent_day(sent: dict, state: Account, apartment_id) -> str:
-    """The day the apartment's later photos were dated."""
-    return next(
-        day
-        for m in state.meters
-        if m["apartment_id"] == apartment_id and m["serial"] in sent
-        for day, _ in [sent[m["serial"]]]
-    )
 
 
 # ---------------------------------------------------------------------------------------------
@@ -1168,11 +1141,31 @@ def _expected_after(run: Run, before: Account, planned) -> Account:
     return after
 
 
-def _check_saved(run: Run, before: Account, operations, outbox: Outbox):
+def _resent(stored: Account, expected: Account, before: Account) -> int:
+    """Takes into expected the send stamp of each bill whose figures the change altered and every
+    line of which is priced, checked to be later than the one before, if any: its report went
+    out after the write. Returns how many went out."""
+    resent = [
+        (apartment_id, bill)
+        for apartment_id, bill in corrections.changed_bills(
+            before, expected, corrections.bill_figures
+        )
+        if bill["total"] is not None
+    ]
+    for apartment_id, bill in resent:
+        [now] = [b for b in stored.bills[apartment_id] if b["created"] == bill["created"]]
+        was = bill["report_sent_at"]
+        sent_now = now["report_sent_at"]
+        assert sent_now is not None and (was is None or sent_now > was), "the report was not sent"
+        bill["report_sent_at"] = now["report_sent_at"]
+    return len(resent)
+
+
+def _check_saved(run: Run, before: Account, operations, sent: int):
     """After a confirmation: the tables are the plan's after, the invariants hold, the figures
-    are the stored rows', and no report went out. A dropped photo read as a statement saves the
-    statement's tariff instead of a plan, and that tariff sends the report of each period it
-    makes due."""
+    are the stored rows', and the only emails sent are the corrected reports of the bills whose
+    figures changed. A dropped photo read as a statement saves the statement's tariff instead of a
+    plan."""
     stored = run.load()
     if run.case.op.record == "photo":
         added = [t for t in stored.tariffs if t not in before.tariffs]
@@ -1180,14 +1173,18 @@ def _check_saved(run: Run, before: Account, operations, outbox: Outbox):
         assert {**added[0], "effective_date": None} == _statement_tariff(run), run.case.id
         expected = before.copy()
         expected.tariffs.append(added[0])
+        # The tariff prices the bill line it was asked for.
+        corrections.rebill(expected)
+        sent += _resent(stored, expected, before)
         assert _same(stored, expected), run.case.id
     else:
         planned = _planned(run, before, operations)
-        assert _same(stored, _expected_after(run, before, planned)), run.case.id
-        assert not _figures_faults(planned, stored, run.kit.today), run.case.id
+        expected = _expected_after(run, before, planned)
+        sent += _resent(stored, expected, before)
+        assert _same(stored, expected), run.case.id
+        assert not _figures_faults(planned, stored), run.case.id
     assert not invariant_faults(stored), f"{run.case.id}: {invariant_faults(stored)}"
-    completed = _outbox(run).due - outbox.due if run.case.op.record == "photo" else frozenset()
-    assert _sent() == outbox.sent + len(completed), f"{run.case.id}: reports {completed} expected"
+    assert _sent() == sent, f"{run.case.id}: {_sent() - sent} emails beyond the reports expected"
     return stored
 
 
@@ -1217,7 +1214,7 @@ def run_record_case(world, case: Case):
             run.say(IntentResult(intent="reject"))
         assert _same(run.load(), before), case.id
         return run
-    outbox = _outbox(run)
+    sent = _sent()
     if answer == "cancel":
         run.say(IntentResult(intent="reject"))
         assert _same(run.load(), before), case.id
@@ -1238,7 +1235,7 @@ def run_record_case(world, case: Case):
             run.confirm()
     else:
         run.confirm()
-    carry_on(run, _check_saved(run, before, operations, outbox))
+    carry_on(run, _check_saved(run, before, operations, sent))
     return run
 
 
@@ -1257,11 +1254,11 @@ def _confirmed(run: Run, replies) -> str:
 def _change_target(run: Run, before: Account) -> Account:
     """Changes the corrected record itself behind the card's back, as another person's correction
     would. A field that is part of the record's id moves the record (a reading's date, a meter's
-    serial, a period's start, a tariff's date, a delegate's address), so the card's record is
+    serial with its bill lines, a tariff's date, a delegate's address), so the card's record is
     gone. Any other field changes what the card shows: the field's own value where it is stored
-    (a reading's value, a meter's display or retirement, a name, a length, a price), else the
-    value of the reading the card reads (a reset, a period's closing reading or vacancy). A
-    dropped photo holds no saved record, so nothing changes."""
+    (a reading's value, a meter's display or retirement, a name, a hint, a price), else the value
+    of the reading the card reads (a reset). A dropped photo holds no saved record, so nothing
+    changes."""
     changed = before.copy()
     op = run.case.op
     target_id = _target_id(op, run.case.state, run.index, run.photo_at)
@@ -1276,22 +1273,16 @@ def _change_target(run: Run, before: Account) -> Account:
     elif op.record == "meter" and key:
         changed.readings[f"{target_id}-2"] = changed.readings.pop(target_id)
         record["serial"] = f"{target_id}-2"
+        for line in _meter_lines(changed, {"serial": target_id}):
+            line[1]["serial"] = record["serial"]
     elif op.record == "meter" and op.field == "display":
         record["display_choice"] = 1 - record["display_choice"]
     elif op.record == "meter":
         record["retired_at"] = _day_before(changed.readings[target_id][-1]["date"])
-    elif op.record in ("property", "apartment") and op.field != "months":
+    elif op.record in ("property", "apartment") and op.field != "hint_months":
         record["name"] += " ב"
     elif op.record == "apartment":
-        for p in changed.periods[target_id]:
-            if p["closed_on"] is None:
-                p["months"] = 4
-        record["period_months"] = 4
-    elif op.record == "period" and key:
-        apartment_id = target_id.partition("|")[0]
-        account.move_period(changed, apartment_id, record, next_day(next_day(record["start"])))
-    elif op.record == "period":
-        record["months"] = 5
+        record["hint_months"] = 4
     elif op.record == "tariff" and key:
         record["effective_date"] = "2026-01-02"
     elif op.record == "tariff":
@@ -1311,60 +1302,47 @@ def _change_target(run: Run, before: Account) -> Account:
 # same one, so the replanned change is written, or the refusal the replan meets.
 EXPECTED_CHANGED: dict[tuple[str, str], str] = {
     ("delegate.address", "delegate"): "unknown_delegate",
-    ("delete-meter", "closed_next"): "saved",
     ("delete-meter", "delegate"): "saved",
     ("delete-meter", "no_tariff"): "saved",
     ("delete-meter", "open"): "saved",
-    ("delete-meter", "shared_row"): "saved",
-    ("delete-meter", "vacant"): "saved",
+    ("delete-tariff", "vacant"): "saved",
     ("meter.apartment", "merge_target"): "saved",
-    ("meter.display", "closed_next"): "nothing_to_correct",
+    ("meter.display", "billed"): "nothing_to_correct",
     ("meter.display", "no_tariff"): "nothing_to_correct",
     ("meter.display", "vacant"): "nothing_to_correct",
-    ("meter.serial", "closed_next"): "gone",
+    ("meter.serial", "billed"): "gone",
     ("meter.serial", "delegate"): "gone",
+    ("meter.serial", "edge"): "gone",
     ("meter.serial", "merge_target"): "gone",
     ("meter.serial", "no_tariff"): "gone",
     ("meter.serial", "open"): "gone",
     ("meter.serial", "replaced"): "gone",
-    ("meter.serial", "shared_row"): "gone",
     ("meter.serial", "vacant"): "gone",
-    ("period.closed_on", "closed_next"): "saved",
-    ("period.closed_on", "vacant"): "saved",
-    ("period.start", "closed_next"): "gone",
-    ("period.start", "delegate"): "gone",
-    ("period.start", "merge_target"): "gone",
-    ("period.start", "no_tariff"): "gone",
-    ("period.start", "open"): "gone",
-    ("period.start", "replaced"): "gone",
-    ("period.start", "shared_row"): "gone",
-    ("period.start", "vacant"): "gone",
-    ("period.vacant", "vacant"): "saved",
-    ("photo.kind", "closed_next"): "saved",
+    ("photo.kind", "billed"): "saved",
     ("photo.kind", "delegate"): "saved",
+    ("photo.kind", "edge"): "saved",
     ("photo.kind", "merge_target"): "saved",
     ("photo.kind", "no_tariff"): "saved",
     ("photo.kind", "open"): "saved",
     ("photo.kind", "replaced"): "saved",
-    ("photo.kind", "shared_row"): "saved",
     ("photo.kind", "vacant"): "saved",
-    ("reading.date", "closed_next"): "gone",
+    ("reading.date", "billed"): "gone",
     ("reading.date", "delegate"): "gone",
     ("reading.date", "merge_target"): "gone",
     ("reading.date", "no_tariff"): "gone",
     ("reading.date", "open"): "gone",
     ("reading.date", "replaced"): "gone",
-    ("reading.date", "shared_row"): "gone",
     ("reading.date", "vacant"): "gone",
+    ("reading.resets", "edge"): "saved",
     ("reading.resets", "replaced"): "saved",
     ("reading.serial", "merge_target"): "gone",
     ("reading.serial", "replaced"): "gone",
-    ("tariff.effective_date", "closed_next"): "gone",
+    ("tariff.effective_date", "billed"): "gone",
     ("tariff.effective_date", "delegate"): "gone",
+    ("tariff.effective_date", "edge"): "gone",
     ("tariff.effective_date", "merge_target"): "gone",
     ("tariff.effective_date", "open"): "gone",
     ("tariff.effective_date", "replaced"): "gone",
-    ("tariff.effective_date", "shared_row"): "gone",
     ("tariff.effective_date", "vacant"): "gone",
 }
 
@@ -1414,12 +1392,11 @@ def _params(cases) -> list:
 # another person when their chat loads, must be the one its flow builds from the stored records.
 # The card fields meet every card kind, with a valid, an invalid and no value, in one state per
 # card (FIELD_STATES), since a card field edits the card and not the records. A card a
-# state cannot hold (a period-change card needs a vacant apartment, a request for tariffs a close
-# with no tariff in force, a close card an open period) is checked to be refused at its setup.
-# Past either, the waiting card is answered, which for a meter photo is a photo dated past the
-# period's end, so it offers the close; then the carry, a week later.
+# state cannot hold (a request for tariffs needs a bill saved with no tariff in force) is checked
+# to be refused at its setup. Past either, the waiting card is answered, which for a meter photo
+# saves its reading; then the carry, a week later.
 
-FIELD_STATES = {"period_change": "vacant", "tariffs_ask": "no_tariff"}
+FIELD_STATES = {"tariffs_ask": "no_tariff"}
 AFTER = LATER + timedelta(days=7)
 
 
@@ -1453,10 +1430,9 @@ WAITING = {
     "link": ("link_meter", None),
     "property_near": ("link_meter", "property_near"),
     "apartment_near": ("link_meter", "apartment_near"),
-    "period_change": ("period_change", None),
+    "bill": ("bill", None),
     "tariffs": ("tariffs", "confirm"),
     "tariffs_ask": ("tariffs", "ask"),
-    "close": ("close_period", None),
     "question": ("question", None),
     "correction": ("correction", None),
     "behind": ("link_meter", None),
@@ -1466,13 +1442,13 @@ WAITING = {
 
 def card_possible(card: str, state: Account) -> bool:
     """Whether the state can hold the card, from its records."""
-    open_periods = [p for p in state.periods["a1"] if p["closed_on"] is None]
-    if card == "period_change":
-        return not open_periods
     if card == "tariffs_ask":
-        return not state.tariffs and bool(open_periods)
-    if card == "close":
-        return bool(open_periods)
+        unbilled = [
+            m
+            for m in state.meters
+            if m["apartment_id"] == "a1" and billing.unbilled(m, state.readings[m["serial"]])
+        ]
+        return not state.tariffs and bool(unbilled)
     return True
 
 
@@ -1494,12 +1470,10 @@ def _set_up_card(run: Run, card: str):
     if card == "apartment_near":
         say(_edit(Operation(action="set", target="card", field="property", value="הגפן 7")))
         say(_edit(Operation(action="set", target="card", field="apartment", value="עור")))
-    if card == "period_change":
-        say(IntentResult(intent="change_period", name="עורף", date=run.kit.today.isoformat()))
     if card == "tariffs":
         say(IntentResult(intent="set_tariffs", electricity_price=0.66, water_price=13))
-    if card in ("close", "tariffs_ask"):
-        say(IntentResult(intent="close_period", name="עורף"))
+    if card in ("bill", "tariffs_ask"):
+        say(IntentResult(intent="bill", name="עורף"))
     if card == "tariffs_ask" and card_possible(card, run.seeded):
         run.choose("confirm")
     if card == "question":
@@ -1526,8 +1500,9 @@ CARD_VALUES = {
     "meter_type": "water",
     "property": "הגפן 7",
     "apartment": "עורף",
-    "period_start": "2026-08-19",
-    "months": "3",
+    "hint_months": "3",
+    "prepaid_electricity": "300",
+    "prepaid_water": "0",
     "electricity_price": "0.67",
     "water_price": "14",
     "effective_date": "2026-08-01",
@@ -1571,9 +1546,8 @@ def _card_outcome(run: Run, result) -> str:
 def _waiting_answer(card) -> str | None:
     """The option that moves a waiting card on, or None for a card answered by a typed cancel."""
     offered = options(card)
-    for option in ("close", "keep_open", "confirm"):
-        if option in offered and card["kind"] not in ("correction",):
-            return option
+    if "confirm" in offered and card["kind"] != "correction":
+        return "confirm"
     return None
 
 
@@ -1647,9 +1621,9 @@ def run_card_case(world, case: Case):
     expected = expected_card_outcome(case)
     assert outcome == expected, f"{case.id}: {outcome} != {expected}"
     if outcome in ("card", "tariffs"):
-        outbox = _outbox(run)
+        sent = _sent()
         returned = run.confirm().snapshot.card
-        _check_saved(run, before, operations, outbox)
+        _check_saved(run, before, operations, sent)
         if case.card == "other_person":
             # The other person is shown the card when their chat loads.
             returned = run.kit.engine.load(_delegate(run))[1].card
@@ -1670,12 +1644,10 @@ def expected_card_outcome(case: Case) -> str:
 
 
 # A record operation whose outcome a waiting card's own setup changes. Key: (operation name,
-# card); value: the outcome. A request for tariffs waits only after a close, so the state's open
-# period is closed by then and its vacancy can be corrected; an earlier closing reading there
-# leaves the later one counted in the next period, as in closed_next.
+# card); value: the outcome. A request for tariffs waits only after a bill saved with no tariff,
+# so the state's meters are billed by then.
 EXPECTED_WITH_CARD = {
-    ("period.closing", "tariffs_ask"): "reading_outside_period",
-    ("period.vacant", "tariffs_ask"): "card",
+    ("delete-meter", "tariffs_ask"): "billed_meter_locked",
     # Another person's card makes that person a delegate in every state.
     ("delegate.address", "other_person"): "card",
 }
@@ -1686,12 +1658,15 @@ EXPECTED_WITH_CARD = {
 # already holds (the photo's water type, the property an apartment question names) changes
 # nothing, and the reply says so.
 EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
+    ("apartment", "apartment_near", "invalid"): "apartment_near:field_value",
+    ("apartment", "apartment_near", "missing"): "apartment_near:field_value",
+    ("apartment", "apartment_near", "valid"): "replaced:meter_name+number",
     ("apartment", "behind", "invalid"): "reading:field_value",
     ("apartment", "behind", "missing"): "reading:field_value",
     ("apartment", "behind", "valid"): "reading:meter_name",
-    ("apartment", "close", "invalid"): "close:card_help",
-    ("apartment", "close", "missing"): "close:card_help",
-    ("apartment", "close", "valid"): "close:card_help",
+    ("apartment", "bill", "invalid"): "bill:card_help",
+    ("apartment", "bill", "missing"): "bill:card_help",
+    ("apartment", "bill", "valid"): "bill:card_help",
     ("apartment", "correction", "invalid"): "correction:card_help",
     ("apartment", "correction", "missing"): "correction:card_help",
     ("apartment", "correction", "valid"): "correction:card_help",
@@ -1701,9 +1676,9 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("apartment", "other_person", "invalid"): "none:bare_input",
     ("apartment", "other_person", "missing"): "none:options_reply",
     ("apartment", "other_person", "valid"): "none:bare_input",
-    ("apartment", "period_change", "invalid"): "change_period:card_help",
-    ("apartment", "period_change", "missing"): "change_period:card_help",
-    ("apartment", "period_change", "valid"): "change_period:card_help",
+    ("apartment", "property_near", "invalid"): "property_near:field_value",
+    ("apartment", "property_near", "missing"): "property_near:field_value",
+    ("apartment", "property_near", "valid"): "property_near:none",
     ("apartment", "question", "invalid"): "question:card_help",
     ("apartment", "question", "missing"): "question:card_help",
     ("apartment", "question", "valid"): "question:card_help",
@@ -1719,12 +1694,19 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("apartment", "unreadable", "invalid"): "unreadable:card_help",
     ("apartment", "unreadable", "missing"): "unreadable:card_help",
     ("apartment", "unreadable", "valid"): "unreadable:card_help",
+    ("date", "apartment_near", "invalid"): "apartment_near:field_value",
+    ("date", "apartment_near", "missing"): "apartment_near:field_value",
+    ("date", "apartment_near", "valid"): "apartment_near:none",
     ("date", "behind", "invalid"): "reading:field_value",
     ("date", "behind", "missing"): "reading:field_value",
     ("date", "behind", "valid"): "reading:meter_name",
-    ("date", "close", "invalid"): "close:card_help",
-    ("date", "close", "missing"): "close:card_help",
-    ("date", "close", "valid"): "close:card_help",
+    ("date", "bill", "invalid"): "bill:field_value",
+    ("date", "bill", "missing"): "bill:field_value",
+    (
+        "date",
+        "bill",
+        "valid",
+    ): "bill:_shekels+bill_to_pay_line+dated_value+meter_name+price_text+report_total",
     ("date", "correction", "invalid"): "correction:card_help",
     ("date", "correction", "missing"): "correction:card_help",
     ("date", "correction", "valid"): "correction:card_help",
@@ -1734,9 +1716,9 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("date", "other_person", "invalid"): "none:bare_input",
     ("date", "other_person", "missing"): "none:options_reply",
     ("date", "other_person", "valid"): "none:bare_input",
-    ("date", "period_change", "invalid"): "change_period:card_help",
-    ("date", "period_change", "missing"): "change_period:card_help",
-    ("date", "period_change", "valid"): "change_period:card_help",
+    ("date", "property_near", "invalid"): "property_near:field_value",
+    ("date", "property_near", "missing"): "property_near:field_value",
+    ("date", "property_near", "valid"): "property_near:none",
     ("date", "question", "invalid"): "question:card_help",
     ("date", "question", "missing"): "question:card_help",
     ("date", "question", "valid"): "question:card_help",
@@ -1758,9 +1740,9 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("delegate_address", "behind", "invalid"): "reading:card_help",
     ("delegate_address", "behind", "missing"): "reading:card_help",
     ("delegate_address", "behind", "valid"): "reading:card_help",
-    ("delegate_address", "close", "invalid"): "close:card_help",
-    ("delegate_address", "close", "missing"): "close:card_help",
-    ("delegate_address", "close", "valid"): "close:card_help",
+    ("delegate_address", "bill", "invalid"): "bill:card_help",
+    ("delegate_address", "bill", "missing"): "bill:card_help",
+    ("delegate_address", "bill", "valid"): "bill:card_help",
     ("delegate_address", "correction", "invalid"): "correction:card_help",
     ("delegate_address", "correction", "missing"): "correction:card_help",
     ("delegate_address", "correction", "valid"): "correction:card_help",
@@ -1770,9 +1752,6 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("delegate_address", "other_person", "invalid"): "none:bare_input",
     ("delegate_address", "other_person", "missing"): "none:options_reply",
     ("delegate_address", "other_person", "valid"): "none:bare_input",
-    ("delegate_address", "period_change", "invalid"): "change_period:card_help",
-    ("delegate_address", "period_change", "missing"): "change_period:card_help",
-    ("delegate_address", "period_change", "valid"): "change_period:card_help",
     ("delegate_address", "property_near", "invalid"): "property_near:card_help",
     ("delegate_address", "property_near", "missing"): "property_near:card_help",
     ("delegate_address", "property_near", "valid"): "property_near:card_help",
@@ -1791,12 +1770,15 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("delegate_address", "unreadable", "invalid"): "unreadable:card_help",
     ("delegate_address", "unreadable", "missing"): "unreadable:card_help",
     ("delegate_address", "unreadable", "valid"): "unreadable:card_help",
+    ("effective_date", "apartment_near", "invalid"): "apartment_near:card_help",
+    ("effective_date", "apartment_near", "missing"): "apartment_near:card_help",
+    ("effective_date", "apartment_near", "valid"): "apartment_near:card_help",
     ("effective_date", "behind", "invalid"): "reading:card_help",
     ("effective_date", "behind", "missing"): "reading:card_help",
     ("effective_date", "behind", "valid"): "reading:card_help",
-    ("effective_date", "close", "invalid"): "close:card_help",
-    ("effective_date", "close", "missing"): "close:card_help",
-    ("effective_date", "close", "valid"): "close:card_help",
+    ("effective_date", "bill", "invalid"): "bill:card_help",
+    ("effective_date", "bill", "missing"): "bill:card_help",
+    ("effective_date", "bill", "valid"): "bill:card_help",
     ("effective_date", "correction", "invalid"): "correction:card_help",
     ("effective_date", "correction", "missing"): "correction:card_help",
     ("effective_date", "correction", "valid"): "correction:card_help",
@@ -1806,9 +1788,9 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("effective_date", "other_person", "invalid"): "none:bare_input",
     ("effective_date", "other_person", "missing"): "none:options_reply",
     ("effective_date", "other_person", "valid"): "none:bare_input",
-    ("effective_date", "period_change", "invalid"): "change_period:card_help",
-    ("effective_date", "period_change", "missing"): "change_period:card_help",
-    ("effective_date", "period_change", "valid"): "change_period:card_help",
+    ("effective_date", "property_near", "invalid"): "property_near:card_help",
+    ("effective_date", "property_near", "missing"): "property_near:card_help",
+    ("effective_date", "property_near", "valid"): "property_near:card_help",
     ("effective_date", "question", "invalid"): "question:card_help",
     ("effective_date", "question", "missing"): "question:card_help",
     ("effective_date", "question", "valid"): "question:card_help",
@@ -1824,12 +1806,15 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("effective_date", "unreadable", "invalid"): "unreadable:card_help",
     ("effective_date", "unreadable", "missing"): "unreadable:card_help",
     ("effective_date", "unreadable", "valid"): "unreadable:card_help",
+    ("electricity_price", "apartment_near", "invalid"): "apartment_near:card_help",
+    ("electricity_price", "apartment_near", "missing"): "apartment_near:card_help",
+    ("electricity_price", "apartment_near", "valid"): "apartment_near:card_help",
     ("electricity_price", "behind", "invalid"): "reading:card_help",
     ("electricity_price", "behind", "missing"): "reading:card_help",
     ("electricity_price", "behind", "valid"): "reading:card_help",
-    ("electricity_price", "close", "invalid"): "close:card_help",
-    ("electricity_price", "close", "missing"): "close:card_help",
-    ("electricity_price", "close", "valid"): "close:card_help",
+    ("electricity_price", "bill", "invalid"): "bill:card_help",
+    ("electricity_price", "bill", "missing"): "bill:card_help",
+    ("electricity_price", "bill", "valid"): "bill:card_help",
     ("electricity_price", "correction", "invalid"): "correction:card_help",
     ("electricity_price", "correction", "missing"): "correction:card_help",
     ("electricity_price", "correction", "valid"): "correction:card_help",
@@ -1839,9 +1824,9 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("electricity_price", "other_person", "invalid"): "none:bare_input",
     ("electricity_price", "other_person", "missing"): "none:options_reply",
     ("electricity_price", "other_person", "valid"): "none:bare_input",
-    ("electricity_price", "period_change", "invalid"): "change_period:card_help",
-    ("electricity_price", "period_change", "missing"): "change_period:card_help",
-    ("electricity_price", "period_change", "valid"): "change_period:card_help",
+    ("electricity_price", "property_near", "invalid"): "property_near:card_help",
+    ("electricity_price", "property_near", "missing"): "property_near:card_help",
+    ("electricity_price", "property_near", "valid"): "property_near:card_help",
     ("electricity_price", "question", "invalid"): "question:card_help",
     ("electricity_price", "question", "missing"): "question:card_help",
     ("electricity_price", "question", "valid"): "question:card_help",
@@ -1857,12 +1842,51 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("electricity_price", "unreadable", "invalid"): "unreadable:card_help",
     ("electricity_price", "unreadable", "missing"): "unreadable:card_help",
     ("electricity_price", "unreadable", "valid"): "unreadable:card_help",
+    ("hint_months", "apartment_near", "invalid"): "apartment_near:field_value",
+    ("hint_months", "apartment_near", "missing"): "apartment_near:field_value",
+    ("hint_months", "apartment_near", "valid"): "apartment_near:none",
+    ("hint_months", "behind", "invalid"): "reading:field_value",
+    ("hint_months", "behind", "missing"): "reading:field_value",
+    ("hint_months", "behind", "valid"): "reading:meter_name",
+    ("hint_months", "bill", "invalid"): "bill:card_help",
+    ("hint_months", "bill", "missing"): "bill:card_help",
+    ("hint_months", "bill", "valid"): "bill:card_help",
+    ("hint_months", "correction", "invalid"): "correction:card_help",
+    ("hint_months", "correction", "missing"): "correction:card_help",
+    ("hint_months", "correction", "valid"): "correction:card_help",
+    ("hint_months", "link", "invalid"): "property:field_value",
+    ("hint_months", "link", "missing"): "property:field_value",
+    ("hint_months", "link", "valid"): "property:meter_name",
+    ("hint_months", "other_person", "invalid"): "none:bare_input",
+    ("hint_months", "other_person", "missing"): "none:options_reply",
+    ("hint_months", "other_person", "valid"): "none:bare_input",
+    ("hint_months", "property_near", "invalid"): "property_near:field_value",
+    ("hint_months", "property_near", "missing"): "property_near:field_value",
+    ("hint_months", "property_near", "valid"): "property_near:none",
+    ("hint_months", "question", "invalid"): "question:card_help",
+    ("hint_months", "question", "missing"): "question:card_help",
+    ("hint_months", "question", "valid"): "question:card_help",
+    ("hint_months", "reading", "invalid"): "reading:card_help",
+    ("hint_months", "reading", "missing"): "reading:card_help",
+    ("hint_months", "reading", "valid"): "reading:card_help",
+    ("hint_months", "tariffs", "invalid"): "tariffs:card_help",
+    ("hint_months", "tariffs", "missing"): "tariffs:card_help",
+    ("hint_months", "tariffs", "valid"): "tariffs:card_help",
+    ("hint_months", "tariffs_ask", "invalid"): "tariffs_ask:card_help",
+    ("hint_months", "tariffs_ask", "missing"): "tariffs_ask:card_help",
+    ("hint_months", "tariffs_ask", "valid"): "tariffs_ask:card_help",
+    ("hint_months", "unreadable", "invalid"): "unreadable:card_help",
+    ("hint_months", "unreadable", "missing"): "unreadable:card_help",
+    ("hint_months", "unreadable", "valid"): "unreadable:card_help",
+    ("meter_type", "apartment_near", "invalid"): "apartment_near:field_value",
+    ("meter_type", "apartment_near", "missing"): "apartment_near:field_value",
+    ("meter_type", "apartment_near", "valid"): "apartment_near:nothing_changed",
     ("meter_type", "behind", "invalid"): "reading:field_value",
     ("meter_type", "behind", "missing"): "reading:field_value",
     ("meter_type", "behind", "valid"): "reading:nothing_changed",
-    ("meter_type", "close", "invalid"): "close:card_help",
-    ("meter_type", "close", "missing"): "close:card_help",
-    ("meter_type", "close", "valid"): "close:card_help",
+    ("meter_type", "bill", "invalid"): "bill:card_help",
+    ("meter_type", "bill", "missing"): "bill:card_help",
+    ("meter_type", "bill", "valid"): "bill:card_help",
     ("meter_type", "correction", "invalid"): "correction:card_help",
     ("meter_type", "correction", "missing"): "correction:card_help",
     ("meter_type", "correction", "valid"): "correction:card_help",
@@ -1872,9 +1896,9 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("meter_type", "other_person", "invalid"): "none:bare_input",
     ("meter_type", "other_person", "missing"): "none:options_reply",
     ("meter_type", "other_person", "valid"): "none:bare_input",
-    ("meter_type", "period_change", "invalid"): "change_period:card_help",
-    ("meter_type", "period_change", "missing"): "change_period:card_help",
-    ("meter_type", "period_change", "valid"): "change_period:card_help",
+    ("meter_type", "property_near", "invalid"): "property_near:field_value",
+    ("meter_type", "property_near", "missing"): "property_near:field_value",
+    ("meter_type", "property_near", "valid"): "property_near:nothing_changed",
     ("meter_type", "question", "invalid"): "question:card_help",
     ("meter_type", "question", "missing"): "question:card_help",
     ("meter_type", "question", "valid"): "question:card_help",
@@ -1890,78 +1914,15 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("meter_type", "unreadable", "invalid"): "unreadable:field_value",
     ("meter_type", "unreadable", "missing"): "unreadable:field_value",
     ("meter_type", "unreadable", "valid"): "unreadable:nothing_changed",
-    ("months", "behind", "invalid"): "reading:field_value",
-    ("months", "behind", "missing"): "reading:field_value",
-    ("months", "behind", "valid"): "reading:meter_name",
-    ("months", "close", "invalid"): "close:card_help",
-    ("months", "close", "missing"): "close:card_help",
-    ("months", "close", "valid"): "close:card_help",
-    ("months", "correction", "invalid"): "correction:card_help",
-    ("months", "correction", "missing"): "correction:card_help",
-    ("months", "correction", "valid"): "correction:card_help",
-    ("months", "link", "invalid"): "property:field_value",
-    ("months", "link", "missing"): "property:field_value",
-    ("months", "link", "valid"): "property:meter_name",
-    ("months", "other_person", "invalid"): "none:bare_input",
-    ("months", "other_person", "missing"): "none:options_reply",
-    ("months", "other_person", "valid"): "none:bare_input",
-    ("months", "period_change", "invalid"): "change_period:field_value",
-    ("months", "period_change", "missing"): "change_period:field_value",
-    ("months", "period_change", "valid"): "change_period:months_phrase",
-    ("months", "question", "invalid"): "question:card_help",
-    ("months", "question", "missing"): "question:card_help",
-    ("months", "question", "valid"): "question:card_help",
-    ("months", "reading", "invalid"): "reading:card_help",
-    ("months", "reading", "missing"): "reading:card_help",
-    ("months", "reading", "valid"): "reading:card_help",
-    ("months", "tariffs", "invalid"): "tariffs:card_help",
-    ("months", "tariffs", "missing"): "tariffs:card_help",
-    ("months", "tariffs", "valid"): "tariffs:card_help",
-    ("months", "tariffs_ask", "invalid"): "tariffs_ask:card_help",
-    ("months", "tariffs_ask", "missing"): "tariffs_ask:card_help",
-    ("months", "tariffs_ask", "valid"): "tariffs_ask:card_help",
-    ("months", "unreadable", "invalid"): "unreadable:card_help",
-    ("months", "unreadable", "missing"): "unreadable:card_help",
-    ("months", "unreadable", "valid"): "unreadable:card_help",
-    ("period_start", "behind", "invalid"): "reading:field_value",
-    ("period_start", "behind", "missing"): "reading:field_value",
-    ("period_start", "behind", "valid"): "reading:meter_name",
-    ("period_start", "close", "invalid"): "close:card_help",
-    ("period_start", "close", "missing"): "close:card_help",
-    ("period_start", "close", "valid"): "close:card_help",
-    ("period_start", "correction", "invalid"): "correction:card_help",
-    ("period_start", "correction", "missing"): "correction:card_help",
-    ("period_start", "correction", "valid"): "correction:card_help",
-    ("period_start", "link", "invalid"): "property:field_value",
-    ("period_start", "link", "missing"): "property:field_value",
-    ("period_start", "link", "valid"): "property:meter_name",
-    ("period_start", "other_person", "invalid"): "none:bare_input",
-    ("period_start", "other_person", "missing"): "none:options_reply",
-    ("period_start", "other_person", "valid"): "none:bare_input",
-    ("period_start", "period_change", "invalid"): "change_period:field_value",
-    ("period_start", "period_change", "missing"): "change_period:field_value",
-    ("period_start", "period_change", "valid"): "change_period:months_phrase",
-    ("period_start", "question", "invalid"): "question:card_help",
-    ("period_start", "question", "missing"): "question:card_help",
-    ("period_start", "question", "valid"): "question:card_help",
-    ("period_start", "reading", "invalid"): "reading:card_help",
-    ("period_start", "reading", "missing"): "reading:card_help",
-    ("period_start", "reading", "valid"): "reading:card_help",
-    ("period_start", "tariffs", "invalid"): "tariffs:card_help",
-    ("period_start", "tariffs", "missing"): "tariffs:card_help",
-    ("period_start", "tariffs", "valid"): "tariffs:card_help",
-    ("period_start", "tariffs_ask", "invalid"): "tariffs_ask:card_help",
-    ("period_start", "tariffs_ask", "missing"): "tariffs_ask:card_help",
-    ("period_start", "tariffs_ask", "valid"): "tariffs_ask:card_help",
-    ("period_start", "unreadable", "invalid"): "unreadable:card_help",
-    ("period_start", "unreadable", "missing"): "unreadable:card_help",
-    ("period_start", "unreadable", "valid"): "unreadable:card_help",
+    ("property", "apartment_near", "invalid"): "apartment_near:field_value",
+    ("property", "apartment_near", "missing"): "apartment_near:field_value",
+    ("property", "apartment_near", "valid"): "apartment_near:nothing_changed",
     ("property", "behind", "invalid"): "reading:field_value",
     ("property", "behind", "missing"): "reading:field_value",
     ("property", "behind", "valid"): "reading:none",
-    ("property", "close", "invalid"): "close:card_help",
-    ("property", "close", "missing"): "close:card_help",
-    ("property", "close", "valid"): "close:card_help",
+    ("property", "bill", "invalid"): "bill:card_help",
+    ("property", "bill", "missing"): "bill:card_help",
+    ("property", "bill", "valid"): "bill:card_help",
     ("property", "correction", "invalid"): "correction:card_help",
     ("property", "correction", "missing"): "correction:card_help",
     ("property", "correction", "valid"): "correction:card_help",
@@ -1971,9 +1932,9 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("property", "other_person", "invalid"): "none:bare_input",
     ("property", "other_person", "missing"): "none:options_reply",
     ("property", "other_person", "valid"): "none:bare_input",
-    ("property", "period_change", "invalid"): "change_period:card_help",
-    ("property", "period_change", "missing"): "change_period:card_help",
-    ("property", "period_change", "valid"): "change_period:card_help",
+    ("property", "property_near", "invalid"): "property_near:field_value",
+    ("property", "property_near", "missing"): "property_near:field_value",
+    ("property", "property_near", "valid"): "apartment:none",
     ("property", "question", "invalid"): "question:card_help",
     ("property", "question", "missing"): "question:card_help",
     ("property", "question", "valid"): "question:card_help",
@@ -1989,12 +1950,15 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("property", "unreadable", "invalid"): "unreadable:card_help",
     ("property", "unreadable", "missing"): "unreadable:card_help",
     ("property", "unreadable", "valid"): "unreadable:card_help",
+    ("serial", "apartment_near", "invalid"): "apartment_near:field_value",
+    ("serial", "apartment_near", "missing"): "apartment_near:field_value",
+    ("serial", "apartment_near", "valid"): "reading:meter_name+number",
     ("serial", "behind", "invalid"): "reading:field_value",
     ("serial", "behind", "missing"): "reading:field_value",
     ("serial", "behind", "valid"): "reading:meter_name+number",
-    ("serial", "close", "invalid"): "close:card_help",
-    ("serial", "close", "missing"): "close:card_help",
-    ("serial", "close", "valid"): "close:card_help",
+    ("serial", "bill", "invalid"): "bill:card_help",
+    ("serial", "bill", "missing"): "bill:card_help",
+    ("serial", "bill", "valid"): "bill:card_help",
     ("serial", "correction", "invalid"): "correction:card_help",
     ("serial", "correction", "missing"): "correction:card_help",
     ("serial", "correction", "valid"): "correction:card_help",
@@ -2004,9 +1968,9 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("serial", "other_person", "invalid"): "none:bare_input",
     ("serial", "other_person", "missing"): "none:options_reply",
     ("serial", "other_person", "valid"): "none:bare_input",
-    ("serial", "period_change", "invalid"): "change_period:card_help",
-    ("serial", "period_change", "missing"): "change_period:card_help",
-    ("serial", "period_change", "valid"): "change_period:card_help",
+    ("serial", "property_near", "invalid"): "property_near:field_value",
+    ("serial", "property_near", "missing"): "property_near:field_value",
+    ("serial", "property_near", "valid"): "reading:meter_name+number",
     ("serial", "question", "invalid"): "question:card_help",
     ("serial", "question", "missing"): "question:card_help",
     ("serial", "question", "valid"): "question:card_help",
@@ -2022,12 +1986,15 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("serial", "unreadable", "invalid"): "unreadable:field_value",
     ("serial", "unreadable", "missing"): "unreadable:field_value",
     ("serial", "unreadable", "valid"): "unreadable:none",
+    ("value", "apartment_near", "invalid"): "apartment_near:field_value",
+    ("value", "apartment_near", "missing"): "apartment_near:field_value",
+    ("value", "apartment_near", "valid"): "apartment_near:none",
     ("value", "behind", "invalid"): "reading:field_value",
     ("value", "behind", "missing"): "reading:field_value",
     ("value", "behind", "valid"): "reading:meter_name",
-    ("value", "close", "invalid"): "close:card_help",
-    ("value", "close", "missing"): "close:card_help",
-    ("value", "close", "valid"): "close:card_help",
+    ("value", "bill", "invalid"): "bill:card_help",
+    ("value", "bill", "missing"): "bill:card_help",
+    ("value", "bill", "valid"): "bill:card_help",
     ("value", "correction", "invalid"): "correction:card_help",
     ("value", "correction", "missing"): "correction:card_help",
     ("value", "correction", "valid"): "correction:card_help",
@@ -2037,9 +2004,9 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("value", "other_person", "invalid"): "none:bare_input",
     ("value", "other_person", "missing"): "none:options_reply",
     ("value", "other_person", "valid"): "none:bare_input",
-    ("value", "period_change", "invalid"): "change_period:card_help",
-    ("value", "period_change", "missing"): "change_period:card_help",
-    ("value", "period_change", "valid"): "change_period:card_help",
+    ("value", "property_near", "invalid"): "property_near:field_value",
+    ("value", "property_near", "missing"): "property_near:field_value",
+    ("value", "property_near", "valid"): "property_near:none",
     ("value", "question", "invalid"): "question:field_value",
     ("value", "question", "missing"): "question:field_value",
     ("value", "question", "valid"): "correction:change_line+figure_line",
@@ -2055,12 +2022,15 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("value", "unreadable", "invalid"): "unreadable:field_value",
     ("value", "unreadable", "missing"): "unreadable:field_value",
     ("value", "unreadable", "valid"): "reading:meter_name+number",
+    ("water_price", "apartment_near", "invalid"): "apartment_near:card_help",
+    ("water_price", "apartment_near", "missing"): "apartment_near:card_help",
+    ("water_price", "apartment_near", "valid"): "apartment_near:card_help",
     ("water_price", "behind", "invalid"): "reading:card_help",
     ("water_price", "behind", "missing"): "reading:card_help",
     ("water_price", "behind", "valid"): "reading:card_help",
-    ("water_price", "close", "invalid"): "close:card_help",
-    ("water_price", "close", "missing"): "close:card_help",
-    ("water_price", "close", "valid"): "close:card_help",
+    ("water_price", "bill", "invalid"): "bill:card_help",
+    ("water_price", "bill", "missing"): "bill:card_help",
+    ("water_price", "bill", "valid"): "bill:card_help",
     ("water_price", "correction", "invalid"): "correction:card_help",
     ("water_price", "correction", "missing"): "correction:card_help",
     ("water_price", "correction", "valid"): "correction:card_help",
@@ -2070,9 +2040,9 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("water_price", "other_person", "invalid"): "none:bare_input",
     ("water_price", "other_person", "missing"): "none:options_reply",
     ("water_price", "other_person", "valid"): "none:bare_input",
-    ("water_price", "period_change", "invalid"): "change_period:card_help",
-    ("water_price", "period_change", "missing"): "change_period:card_help",
-    ("water_price", "period_change", "valid"): "change_period:card_help",
+    ("water_price", "property_near", "invalid"): "property_near:card_help",
+    ("water_price", "property_near", "missing"): "property_near:card_help",
+    ("water_price", "property_near", "valid"): "property_near:card_help",
     ("water_price", "question", "invalid"): "question:card_help",
     ("water_price", "question", "missing"): "question:card_help",
     ("water_price", "question", "valid"): "question:card_help",
@@ -2088,76 +2058,18 @@ EXPECTED_CARDS: dict[tuple[str, str, str], str] = {
     ("water_price", "unreadable", "invalid"): "unreadable:card_help",
     ("water_price", "unreadable", "missing"): "unreadable:card_help",
     ("water_price", "unreadable", "valid"): "unreadable:card_help",
-    # A near-miss question keeps asking until a name settles it: an exact name moves the link on
-    # and a known serial makes the photo that meter's reading; a value that does not fit is asked
-    # again, a price is not the card's, and any other field is kept with the question shown again.
-    ("apartment", "apartment_near", "invalid"): "apartment_near:field_value",
-    ("apartment", "apartment_near", "missing"): "apartment_near:field_value",
-    ("apartment", "apartment_near", "valid"): "replaced:meter_name+months_phrase+number",
-    ("apartment", "property_near", "invalid"): "property_near:field_value",
-    ("apartment", "property_near", "missing"): "property_near:field_value",
-    ("apartment", "property_near", "valid"): "property_near:none",
-    ("date", "apartment_near", "invalid"): "apartment_near:field_value",
-    ("date", "apartment_near", "missing"): "apartment_near:field_value",
-    ("date", "apartment_near", "valid"): "apartment_near:none",
-    ("date", "property_near", "invalid"): "property_near:field_value",
-    ("date", "property_near", "missing"): "property_near:field_value",
-    ("date", "property_near", "valid"): "property_near:none",
-    ("effective_date", "apartment_near", "invalid"): "apartment_near:card_help",
-    ("effective_date", "apartment_near", "missing"): "apartment_near:card_help",
-    ("effective_date", "apartment_near", "valid"): "apartment_near:card_help",
-    ("effective_date", "property_near", "invalid"): "property_near:card_help",
-    ("effective_date", "property_near", "missing"): "property_near:card_help",
-    ("effective_date", "property_near", "valid"): "property_near:card_help",
-    ("electricity_price", "apartment_near", "invalid"): "apartment_near:card_help",
-    ("electricity_price", "apartment_near", "missing"): "apartment_near:card_help",
-    ("electricity_price", "apartment_near", "valid"): "apartment_near:card_help",
-    ("electricity_price", "property_near", "invalid"): "property_near:card_help",
-    ("electricity_price", "property_near", "missing"): "property_near:card_help",
-    ("electricity_price", "property_near", "valid"): "property_near:card_help",
-    ("meter_type", "apartment_near", "invalid"): "apartment_near:field_value",
-    ("meter_type", "apartment_near", "missing"): "apartment_near:field_value",
-    ("meter_type", "apartment_near", "valid"): "apartment_near:nothing_changed",
-    ("meter_type", "property_near", "invalid"): "property_near:field_value",
-    ("meter_type", "property_near", "missing"): "property_near:field_value",
-    ("meter_type", "property_near", "valid"): "property_near:nothing_changed",
-    ("months", "apartment_near", "invalid"): "apartment_near:field_value",
-    ("months", "apartment_near", "missing"): "apartment_near:field_value",
-    ("months", "apartment_near", "valid"): "apartment_near:none",
-    ("months", "property_near", "invalid"): "property_near:field_value",
-    ("months", "property_near", "missing"): "property_near:field_value",
-    ("months", "property_near", "valid"): "property_near:none",
-    ("period_start", "apartment_near", "invalid"): "apartment_near:field_value",
-    ("period_start", "apartment_near", "missing"): "apartment_near:field_value",
-    ("period_start", "apartment_near", "valid"): "apartment_near:none",
-    ("period_start", "property_near", "invalid"): "property_near:field_value",
-    ("period_start", "property_near", "missing"): "property_near:field_value",
-    ("period_start", "property_near", "valid"): "property_near:none",
-    ("property", "apartment_near", "invalid"): "apartment_near:field_value",
-    ("property", "apartment_near", "missing"): "apartment_near:field_value",
-    ("property", "apartment_near", "valid"): "apartment_near:nothing_changed",
-    ("property", "property_near", "invalid"): "property_near:field_value",
-    ("property", "property_near", "missing"): "property_near:field_value",
-    ("property", "property_near", "valid"): "apartment:none",
-    ("serial", "apartment_near", "invalid"): "apartment_near:field_value",
-    ("serial", "apartment_near", "missing"): "apartment_near:field_value",
-    ("serial", "apartment_near", "valid"): "reading:meter_name+number",
-    ("serial", "property_near", "invalid"): "property_near:field_value",
-    ("serial", "property_near", "missing"): "property_near:field_value",
-    ("serial", "property_near", "valid"): "reading:meter_name+number",
-    ("value", "apartment_near", "invalid"): "apartment_near:field_value",
-    ("value", "apartment_near", "missing"): "apartment_near:field_value",
-    ("value", "apartment_near", "valid"): "apartment_near:none",
-    ("value", "property_near", "invalid"): "property_near:field_value",
-    ("value", "property_near", "missing"): "property_near:field_value",
-    ("value", "property_near", "valid"): "property_near:none",
-    ("water_price", "apartment_near", "invalid"): "apartment_near:card_help",
-    ("water_price", "apartment_near", "missing"): "apartment_near:card_help",
-    ("water_price", "apartment_near", "valid"): "apartment_near:card_help",
-    ("water_price", "property_near", "invalid"): "property_near:card_help",
-    ("water_price", "property_near", "missing"): "property_near:card_help",
-    ("water_price", "property_near", "valid"): "property_near:card_help",
 }
+
+# A prepaid amount sits on the same cards as hint_months and fails the same way, with the prepaid
+# hint beside the value.
+EXPECTED_CARDS.update(
+    {
+        (prepaid, card, answer): outcome.replace("field_value", "field_value+prepaid_text")
+        for prepaid in PREPAID_FIELDS.values()
+        for (field, card, answer), outcome in list(EXPECTED_CARDS.items())
+        if field == "hint_months"
+    }
+)
 
 
 @pytest.mark.parametrize("case", _params(card_cases()))
@@ -2172,11 +2084,14 @@ def test_card_case(world, case):
 
 # What a correction and its inverse leave behind by design, per (record, field), as (table,
 # attribute) pairs: the photo of a reading whose value or serial changed stays among its failed
-# photos with the model that failed on it, and a renamed meter keeps the serial it had, its
-# readings' photos counted as failed.
+# photos with the model that failed on it, a renamed meter keeps the serial it had, its
+# readings' photos counted as failed, and a bill whose figures went and came back keeps the
+# stamp of the corrected report each change sent.
 FAILED = [("readings", attribute) for attribute in FAILURE_FIELDS]
+RESENT = [("bills", "report_sent_at")]
 RESIDUE = {
-    ("reading", "value"): FAILED,
+    ("reading", "value"): [*FAILED, *RESENT],
+    ("reading", "resets"): RESENT,
     ("reading", "serial"): FAILED,
     ("meter", "serial"): [*FAILED, ("meters", "former_serials")],
 }
@@ -2196,8 +2111,6 @@ def _renamed_target(op: Op, target: str, value: str) -> str:
         return f"{serial}|{value}#{seq}"
     if (op.record, op.field) == ("reading", "serial"):
         return f"{value}|{parts[1]}"
-    if (op.record, op.field) == ("period", "start"):
-        return f"{parts[0]}|{value}"
     return value.strip().lower() if op.record == "delegate" else value
 
 
@@ -2218,9 +2131,10 @@ def _inverse(run: Run, operation: Operation) -> Operation:
     new_id = target.id
     if field.key:
         new_id = _renamed_target(op, target.id, operation.value)
-    return Operation(
-        action="set", target=f"{op.record}|{new_id}", field=op.field, value=_as_value(old)
-    )
+    value = _as_value(old)
+    if old is None and field.kind == "prepaid":
+        value = "0"  # a typed 0 is how the owner clears a prepaid amount
+    return Operation(action="set", target=f"{op.record}|{new_id}", field=op.field, value=value)
 
 
 def _without(state: Account, table: str, attribute: str) -> Account:
@@ -2271,12 +2185,8 @@ def run_reverse_case(world, case: Case):
 
 
 # Key: (operation name, state); value: the inverse's outcome where it is not a correction card.
-# A reopen has no inverse by typing: a closing date follows the closing readings, so the refusal
-# names the closing reading as the way to close again.
-EXPECTED_REVERSE = {
-    ("period.closed_on", "closed_next"): "closed_on_follows_readings",
-    ("period.closed_on", "vacant"): "closed_on_follows_readings",
-}
+# Every inverse shows its card.
+EXPECTED_REVERSE: dict[tuple[str, str], str] = {}
 
 
 @pytest.mark.parametrize("case", _params(reverse_cases()))
@@ -2312,9 +2222,9 @@ def run_sequence(world, seed: int):
         if outcome != "card":
             assert _same(run.load(), current), run.case.id
             continue
-        outbox = _outbox(run)
+        sent = _sent()
         run.confirm()
-        _check_saved(run, current, [operation], outbox)
+        _check_saved(run, current, [operation], sent)
     carry_on(run, run.load())
 
 

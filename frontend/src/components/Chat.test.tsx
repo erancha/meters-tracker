@@ -272,11 +272,14 @@ describe("Chat", () => {
     await waitFor(() => expect(api.getChat).toHaveBeenCalledTimes(2));
   });
 
-  it("shows the date and time of user messages only", async () => {
+  it("shows the date and time of every message, the user's and the app's", async () => {
     setup({ messages: history, snapshot: snapshot(null) });
 
-    expect(await screen.findAllByText("29/10/2026 10:00")).toHaveLength(1);
-    expect(screen.getByText("29/10/2026 10:00").closest("li")).toHaveTextContent("שלום");
+    const times = await screen.findAllByText("29/10/2026 10:00");
+    expect(times.map((t) => t.closest("li")!.textContent)).toEqual([
+      expect.stringContaining("שלום"),
+      expect.stringContaining("היי, מה נעשה?"),
+    ]);
   });
 
   it("offers a retry under a failed message, with no notice", async () => {

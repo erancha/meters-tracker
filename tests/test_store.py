@@ -7,7 +7,7 @@ from botocore.exceptions import ClientError
 
 from common.access import DELEGATE, OWNER
 from common.account import Writes
-from common.store import AccessChanged
+from common.store import AccessChanged, BillRaced
 
 
 def test_access_put_if_absent_is_conditional(store):
@@ -19,7 +19,9 @@ def test_access_put_if_absent_is_conditional(store):
 
 def test_property_and_apartment_roundtrip(store):
     prop = store.put_property("acc1", "Main street")
-    apartment = store.put_apartment("acc1", prop["id"], "Flat 3", "2026-01-01", 2)
+    apartment = store.put_apartment(
+        "acc1", prop["id"], "Flat 3", 3, {"electricity": None, "water": None}
+    )
     assert store.properties("acc1") == [prop]
     assert store.apartments("acc1") == [apartment]
     assert apartment["property_id"] == prop["id"]
@@ -42,31 +44,6 @@ def test_meter_put_get_update(store):
     assert store.meters("acc1") == [{**meter, "retired_at": "2026-05-01", "label_hint": None}]
 
 
-def test_periods_sorted_by_start_and_updated(store):
-    for start in ("2026-03-01", "2026-01-01"):
-        store.put_period(
-            "acc1",
-            "ap1",
-            {"start": start, "months": 2, "closed_on": None, "last_reminded_on": None},
-        )
-    store.update_period("acc1", "ap1", "2026-01-01", closed_on="2026-03-02")
-    periods = store.periods("acc1", "ap1")
-    assert [p["start"] for p in periods] == ["2026-01-01", "2026-03-01"]
-    assert periods[0]["closed_on"] == "2026-03-02"
-    assert store.periods("acc1", "ap2") == []
-
-
-def test_delete_period(store):
-    for start in ("2026-01-01", "2026-03-01"):
-        store.put_period(
-            "acc1",
-            "ap1",
-            {"start": start, "months": 2, "closed_on": None, "last_reminded_on": None},
-        )
-    store.delete_period("acc1", "ap1", "2026-01-01")
-    assert [p["start"] for p in store.periods("acc1", "ap1")] == ["2026-03-01"]
-
-
 SEQ = "2026-01-05T09:00:00"
 
 
@@ -77,8 +54,6 @@ def _reading(date, seq, value=10):
         "value": value,
         "image_key": "k",
         "recorded_by": "u",
-        "opens_period": None,
-        "closes_period": None,
         "resets": False,
     }
 
@@ -97,10 +72,10 @@ def test_readings_sorted_by_date_then_seq(store):
     ]
 
 
-def test_update_reading_sets_closes_period(store):
+def test_update_reading_sets_an_attribute(store):
     store.put_reading("acc1", "M1", _reading("2026-01-05", SEQ))
-    store.update_reading("acc1", "M1", "2026-01-05", SEQ, closes_period="2026-01-01")
-    assert store.readings("acc1", "M1")[0]["closes_period"] == "2026-01-01"
+    store.update_reading("acc1", "M1", "2026-01-05", SEQ, resets=True)
+    assert store.readings("acc1", "M1")[0]["resets"] is True
 
 
 def test_update_reading_removes_named_attributes(store):
@@ -112,7 +87,7 @@ def test_update_reading_removes_named_attributes(store):
 
 def test_update_missing_item_raises(store):
     with pytest.raises(ClientError):
-        store.update_reading("acc1", "M1", "2026-01-05", SEQ, closes_period="2026-01-01")
+        store.update_reading("acc1", "M1", "2026-01-05", SEQ, resets=True)
 
 
 def test_tariffs_sorted_by_effective_date(store):
@@ -243,7 +218,7 @@ def test_every_read_is_consistent(store):
     store.apartments("acc1")
     store.meter("acc1", "M1")
     store.meters("acc1")
-    store.periods("acc1", "ap1")
+    store.bills("acc1", "ap1")
     store.readings("acc1", "M1")
     store.tariffs("acc1")
     store.pending("u1")
@@ -335,3 +310,75 @@ def test_apply_deletes_a_waiting_item_of_any_address(store):
     store.put_pending("old@x.com", item)
     store.apply("acc1", Writes(deletes={"pending": [("old@x.com", item)]}))
     assert store.pending("old@x.com") == []
+
+
+def _bill(created, serials=("M1",)):
+    meters = [
+        {
+            "serial": serial,
+            "type": "water",
+            "start": "2026-01-01",
+            "end": "2026-03-01",
+            "units": 10,
+            "price": 9.5,
+            "amount": 95,
+            "tariff_changed": False,
+        }
+        for serial in serials
+    ]
+    total = 95 * len(meters)
+    return {"created": created, "meters": meters, "total": total, "report_sent_at": None}
+
+
+def _bill_meter(store, serial, billed_to):
+    store.put_meter(
+        "acc1",
+        {"serial": serial, "apartment_id": "a1", "type": "water", "billed_to": billed_to},
+    )
+
+
+def test_apartment_carries_hint_months_vacancy_and_declined_bill(store):
+    prop = store.put_property("acc1", "Main street")
+    apartment = store.put_apartment(
+        "acc1", prop["id"], "Flat 3", 3, {"electricity": None, "water": None}
+    )
+    assert apartment["hint_months"] == 3
+    assert apartment["vacant"] is False
+    assert apartment["bill_declined_on"] is None
+
+
+def test_save_bill_writes_bill_and_billed_to(store):
+    _bill_meter(store, "M1", None)
+    _bill_meter(store, "M2", "2026-01-01")
+    bill = _bill("2026-03-02T10:00:00", ("M1", "M2"))
+    store.save_bill(
+        "acc1",
+        "a1",
+        bill,
+        starts={"M1": None, "M2": "2026-01-01"},
+        ends={"M1": "2026-03-01", "M2": "2026-03-01"},
+    )
+    assert store.bills("acc1", "a1") == [bill]
+    assert store.meter("acc1", "M1")["billed_to"] == "2026-03-01"
+    assert store.meter("acc1", "M2")["billed_to"] == "2026-03-01"
+
+
+def test_save_bill_raced_writes_nothing(store):
+    _bill_meter(store, "M1", None)
+    args = ("acc1", "a1")
+    store.save_bill(*args, _bill("c1"), starts={"M1": None}, ends={"M1": "2026-03-01"})
+    with pytest.raises(BillRaced):
+        store.save_bill(*args, _bill("c2"), starts={"M1": None}, ends={"M1": "2026-05-01"})
+    assert [b["created"] for b in store.bills(*args)] == ["c1"]
+    assert store.meter("acc1", "M1")["billed_to"] == "2026-03-01"
+
+
+def test_bills_update_and_delete(store):
+    store.put_bill("acc1", "a1", _bill("c2"))
+    store.put_bill("acc1", "a1", _bill("c1"))
+    assert [b["created"] for b in store.bills("acc1", "a1")] == ["c1", "c2"]
+    store.update_bill("acc1", "a1", "c1", remove=("report_sent_at",), report_failed=True)
+    first = store.bills("acc1", "a1")[0]
+    assert first["report_failed"] is True and "report_sent_at" not in first
+    store.delete_bill("acc1", "a1", "c1")
+    assert [b["created"] for b in store.bills("acc1", "a1")] == ["c2"]

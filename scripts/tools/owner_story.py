@@ -20,15 +20,15 @@ PLACE = f"{PROPERTY}, {APARTMENT}"
 SERIAL_READ = "2721056"
 SERIAL = "2721058"
 WATER_SERIAL = "4410273"
-# The electricity readings that open and close the first period, and the water meter's opening.
+# The electricity readings that start and end the first bill, and the water meter's first one.
 OPENING = 37937
 CLOSING = 39269
 WATER_OPENING = 1251
 # A two-number display shows the lower number this much above the upper one.
 BOTTOM_OFFSET = 3
-PERIOD_START = date(2026, 9, 1)
-NEXT_START = date(2026, 10, 30)
-# A later day of the second period, past the re-close window of the 29/10 closing readings.
+# The day of the first readings.
+FIRST_DAY = date(2026, 9, 1)
+# A later day, after the first bill.
 LATER = date(2026, 11, 15)
 PRICES = {"electricity": 0.6432, "water": 15.62}
 TYPED_PRICES = f"חשמל {PRICES['electricity']}, מים {PRICES['water']}"

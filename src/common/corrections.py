@@ -9,20 +9,28 @@ Core pieces:
   operations on a record's key apply last, so an id in one message names the record as the model
   read it
 - REWRITES: per (record, field), what setting a field does when it reaches past its own attribute:
-  a meter's serial, apartment or retirement, a reading's date or meter, a period's start, closing
-  reading, close or vacancy, a tariff's date
-- DELETES: per record kind, what deleting a record does; a period and a delegate have none
+  a meter's serial, type, apartment or display, a reading's date or meter, a tariff's date
+- DELETES: per record kind, what deleting a record does; a delegate has none
 - check: compares the two copies for refusals (no confirmation possible) and warnings (card lines),
   so a rewrite only moves records and the rules that forbid a result live in one place. A plan with
   a refusal compares no figures, since its copy may hold what the figures cannot be read from
+- rebill / changed_bills / bill_figures / repriced: every bill recomputed from a copy's readings
+  and tariffs, the bills that changed, what a bill's report states of its figures, and the figures
+  a change of tariffs alone makes differ
 - label: how a card names the record an operation's target names
 - address_refusal / access_refusals: the one rule that reads the store, what a delegate's new
   address may already hold, which the flow applies to a plan
 
-The figures compared are every meter's in every period of its apartment, closed periods included,
-so a change reaches the card wherever its effect lands, whatever the operation touched. A renamed
-meter and a moved period are compared with their own earlier selves; a meter that changes apartment
-leaves figures behind in one and gains them in the other, so both are listed.
+A bill's lines name their start and end readings by key and meter, so while a bill stands its edge
+readings keep both: deleting, re-dating or moving one is refused, naming the bill, and so is a
+change that leaves a bill's meter gone, merged away or in another apartment. A reading that comes
+to a date on or before its meter's billing start is late, history no bill counts; one that comes
+past it counts again. A value or reset changed inside a billed stretch recomputes that bill's
+lines, each at the price and prepaid amount it was billed at, so only a line with no price takes
+one from the tariffs.
+
+The figures compared are each bill's lines and each meter's unbilled stretch, so a change reaches
+the card wherever its effect lands. A renamed meter is compared with its own earlier self.
 """
 
 from collections import Counter
@@ -31,13 +39,14 @@ from dataclasses import dataclass
 from datetime import date
 from itertools import pairwise
 
-from common import account, texts
+from common import account, billing, texts
 from common.access import OWNER
 from common.account import Account
-from common.dates import next_day, parse_iso
+from common.dates import parse_iso
 from common.fields import (
     DISPLAY_POSITIONS,
     FIELDS,
+    PREPAID_FIELDS,
     InvalidValue,
     Target,
     UnknownField,
@@ -48,19 +57,6 @@ from common.fields import (
     resolve,
 )
 from common.model import Operation
-from common.periods import (
-    PRICES,
-    Figures,
-    covers,
-    figures,
-    flags_in_order,
-    joining_opens,
-    misdated,
-    new_period,
-    open_period,
-    period_readings,
-    rebuild_flags,
-)
 from common.store import MAX_TRANSACTION_ITEMS, reading_key
 
 
@@ -86,15 +82,29 @@ class Deletion:
 
 
 @dataclass(frozen=True)
+class Figures:
+    """A stretch's units, its charge and its prepaid allowance; amount is None when no tariff prices
+    them, and allowance is None on a stretch no bill holds or whose apartment prepays nothing."""
+
+    units: int
+    amount: float | None
+    allowance: float | None = None
+
+
+@dataclass(frozen=True)
 class FigureChange:
-    """One meter's figures in one period, before and after the change. before_type is the meter's
-    type before it, which a corrected type makes differ from meter_type."""
+    """One meter's figures over one stretch, before and after the change: a line of a bill when
+    billed, else the meter's unbilled stretch. start is the stretch's first day after the change
+    and before_start its first day before it, None when the meter had no stretch then; before_type
+    is the meter's type before the change, which a corrected type makes differ from meter_type."""
 
     property: str
     apartment: str
     meter_type: str
     serial: str
     start: str
+    before_start: str | None
+    billed: bool
     before_type: str
     before: Figures | None
     after: Figures | None
@@ -107,6 +117,8 @@ class FigureChange:
             self.meter_type,
             self.serial,
             parse_iso(self.start),
+            None if self.before_start is None else parse_iso(self.before_start),
+            self.billed,
             self.before_type,
             self.before,
             self.after,
@@ -114,7 +126,7 @@ class FigureChange:
 
     @property
     def priced(self) -> str:
-        """The period's figures after the change alone, for a tariff, which changes only the
+        """The stretch's figures after the change alone, for a tariff, which changes only the
         charge on units the line already names."""
         return texts.priced_line(
             self.property,
@@ -122,6 +134,7 @@ class FigureChange:
             self.meter_type,
             self.serial,
             parse_iso(self.start),
+            self.billed,
             self.after,
         )
 
@@ -142,13 +155,14 @@ class _Refused(Exception):
 
 
 # The stored attribute of each field a correction may set. A field missing here is one no
-# correction reaches, even when the field table knows it. A reading's serial, a period's closing
-# reading and its vacancy are none: the meter a reading is stored under, a flag on a reading, and
-# what a close with no next period amounts to.
+# correction reaches, even when the field table knows it. A reading's serial is none: it is the
+# meter the reading is stored under.
 _ATTRIBUTES = {
     ("property", "name"): "name",
     ("apartment", "name"): "name",
-    ("apartment", "months"): "period_months",
+    ("apartment", "hint_months"): "hint_months",
+    ("apartment", "prepaid_electricity"): "prepaid_electricity",
+    ("apartment", "prepaid_water"): "prepaid_water",
     ("apartment", "property"): "property_id",
     ("reading", "value"): "value",
     ("reading", "resets"): "resets",
@@ -159,13 +173,8 @@ _ATTRIBUTES = {
     ("meter", "apartment"): "apartment_id",
     ("meter", "display"): "display_choice",
     ("meter", "retired_at"): "retired_at",
-    ("period", "months"): "months",
-    ("period", "start"): "start",
-    ("period", "closing"): None,
-    ("period", "closed_on"): "closed_on",
-    ("period", "vacant"): None,
-    ("tariff", "electricity_price"): PRICES["electricity"],
-    ("tariff", "water_price"): PRICES["water"],
+    ("tariff", "electricity_price"): billing.PRICES["electricity"],
+    ("tariff", "water_price"): billing.PRICES["water"],
     ("tariff", "effective_date"): "effective_date",
     ("delegate", "address"): "email",
 }
@@ -175,11 +184,14 @@ _REFERENCES = {
     ("apartment", "property"): "property",
     ("reading", "serial"): "meter",
     ("meter", "apartment"): "apartment",
-    ("period", "closing"): "reading",
 }
 
 # The meter type with one counter, so a display position means nothing on it.
 _SINGLE_COUNTER = "water"
+
+
+def _key(reading) -> str:
+    return reading_key(reading["date"], reading["seq"])
 
 
 def _record(state: Account, target: Target) -> dict:
@@ -195,20 +207,11 @@ def _meter(state: Account, serial) -> dict:
 
 
 def _sort_readings(readings: list):
-    readings.sort(key=lambda r: reading_key(r["date"], r["seq"]))
+    readings.sort(key=_key)
 
 
 def _set_display(state: Account, target: Target, value: str):
     _record(state, target)["display_choice"] = DISPLAY_POSITIONS.index(value)
-
-
-def _set_apartment_months(state: Account, target: Target, value: int):
-    """A close gives the next period the open period's length, so the open period takes the new
-    length as well, or the apartment's would reach only a vacant apartment's next period."""
-    _record(state, target)["period_months"] = value
-    current = open_period(state.periods[target.id])
-    if current is not None:
-        current["months"] = value
 
 
 def _remember_serials(meter, serials: list[str]):
@@ -217,34 +220,85 @@ def _remember_serials(meter, serials: list[str]):
     meter["former_serials"] = [serial for serial in former if serial != meter["serial"]]
 
 
-def _keep_first_flag(readings, flag):
-    seen = set()
-    for r in readings:
-        if r[flag] in seen:
-            r[flag] = None
-        else:
-            seen.add(r[flag])
+def _bill_lines(state: Account, serial) -> list[tuple[str, dict, dict]]:
+    """(apartment id, bill, line) of each bill line of the meter, oldest bill first."""
+    return [
+        (apartment_id, bill, bill_line)
+        for apartment_id, bills in state.bills.items()
+        for bill in bills
+        for bill_line in bill["meters"]
+        if bill_line["serial"] == serial
+    ]
 
 
-def _keep_one_flag_per_period(readings):
-    """A period closes on its latest closing reading. It opens on its earliest opening reading,
-    unless a reading that closes the period before opens it: that row stands for the meter between
-    the two, so an opening before it would count the same units in both."""
-    _keep_first_flag(reversed(readings), "closes_period")
-    closing_rows_first = sorted(
-        readings, key=lambda r: r["closes_period"] in (None, r["opens_period"])
-    )
-    _keep_first_flag(closing_rows_first, "opens_period")
+def _bill_named(state: Account, apartment_id, bill) -> tuple:
+    """The apartment's name and the bill's first and last days, as a refusal names a bill."""
+    return (_apartment_name(state, apartment_id), *billing.span(bill))
+
+
+def _refuse_bill_edge(state: Account, serial, reading):
+    """Refuses a change to the reading's key or meter while it is a bill's start or end, naming
+    the latest such bill: an end reading also starts the meter's next bill."""
+    edged = [
+        (apartment_id, bill)
+        for apartment_id, bill, bill_line in _bill_lines(state, serial)
+        if _key(reading) in (bill_line["start"], bill_line["end"])
+    ]
+    if edged:
+        apartment_id, bill = edged[-1]
+        meter = _meter(state, serial)
+        day = parse_iso(reading["date"])
+        named = _bill_named(state, apartment_id, bill)
+        raise _Refused(texts.billed_reading_locked(meter["type"], serial, day, *named))
+
+
+def _billed_stretch(state: Account, serial, reading) -> tuple | None:
+    """(apartment id, bill, line) of the bill line whose stretch counts the reading strictly
+    between its edges; None for a late reading or one no bill counts. A meter's bills never
+    overlap, so at most one does."""
+    if not billing.counted([reading]):
+        return None
+    key = _key(reading)
+    inside = [
+        (apartment_id, bill, bill_line)
+        for apartment_id, bill, bill_line in _bill_lines(state, serial)
+        if bill_line["start"] < key < bill_line["end"]
+    ]
+    return next(iter(inside), None)
+
+
+def _refuse_reset_leaving(state: Account, serial, reading, stretch):
+    """A reset counted inside a bill ends one of its stretches, so it stays in that bill while the
+    bill stands: leaving it, the bill would count the meter across the reset."""
+    if reading["resets"]:
+        apartment_id, bill, _ = stretch
+        meter = _meter(state, serial)
+        day = parse_iso(reading["date"])
+        named = _bill_named(state, apartment_id, bill)
+        raise _Refused(texts.billed_reset_locked(meter["type"], serial, day, *named))
+
+
+def _set_late(state: Account, serial, reading):
+    """Flags the reading late when its date falls on or before its meter's billing start, and
+    clears the flag otherwise: absent is the stored form of a reading that counts."""
+    meter = _meter(state, serial)
+    if billing.is_late(meter, state.readings[serial], reading["date"]):
+        reading["late"] = True
+    else:
+        reading.pop("late", None)
 
 
 def _merge_meter(state: Account, gone, kept):
     """Moves gone's readings to kept and removes gone. The meter stays live if either was, and
-    keeps gone's display choice and link when it has none."""
+    keeps gone's display choice and link when it has none. A moved reading is late by kept's
+    billing start."""
     state.meters.remove(gone)
+    moved = state.readings.pop(gone["serial"])
     readings = state.readings[kept["serial"]]
-    readings.extend(state.readings.pop(gone["serial"]))
+    readings.extend(moved)
     _sort_readings(readings)
-    _keep_one_flag_per_period(readings)
+    for r in moved:
+        _set_late(state, kept["serial"], r)
     retired = (gone["retired_at"], kept["retired_at"])
     kept["retired_at"] = None if None in retired else max(retired)
     if kept["display_choice"] is None:
@@ -256,7 +310,8 @@ def _merge_meter(state: Account, gone, kept):
 
 def _set_serial(state: Account, target: Target, value: str):
     """A serial that names another meter merges into it, when the two share a type and apartment
-    by now: plain sets run first, so that is where the plan leaves them."""
+    by now: plain sets run first, so that is where the plan leaves them. A renamed meter's bill
+    lines take its new serial."""
     meters = account.records(state, "meter")
     meter = meters[target.id]
     if value in meters:
@@ -265,6 +320,8 @@ def _set_serial(state: Account, target: Target, value: str):
             raise _Refused(texts.serial_taken(value))
         _merge_meter(state, meter, kept)
         return
+    for _, _, bill_line in _bill_lines(state, target.id):
+        bill_line["serial"] = value
     state.readings[value] = state.readings.pop(target.id)
     meter["serial"] = value
     _remember_serials(meter, [target.id])
@@ -277,173 +334,44 @@ def _set_type(state: Account, target: Target, value: str):
         meter["display_choice"] = None
 
 
-def _copy_periods(state: Account, source, apartment_id):
-    """Gives the apartment copies of the source's periods; none when one would overlap the
-    apartment's own first period, which check refuses, since a skipped period would lose the
-    meter's consumption there."""
-    own = state.periods[apartment_id]
-    periods = state.periods[source]
-    if own and any(p["closed_on"] is None or p["closed_on"] >= own[0]["start"] for p in periods):
-        return
-    state.periods[apartment_id] = [*[dict(p) for p in periods], *own]
-
-
-def _closing_rows(state: Account, apartment_id, start) -> list:
-    return [
-        r for r in account.apartment_readings(state, apartment_id) if r["closes_period"] == start
-    ]
-
-
-def _follow_closing_readings(state: Account, apartment_id, period):
-    """Realigns the period when its closing readings moved its close. A date that stands moves
-    nothing, and with none left closed_on stays, since nothing says when the period ended. Only
-    the period straight after moves with it: a closing reading carried over a later period opens
-    a period that has dates of its own."""
-    closing = _closing_rows(state, apartment_id, period["start"])
-    if closing and max(r["date"] for r in closing) != period["closed_on"]:
-        periods = state.periods[apartment_id]
-        following = periods[periods.index(period) + 1 : periods.index(period) + 2]
-        opens = closing[0]["opens_period"]
-        next_start = opens if [p["start"] for p in following] == [opens] else None
-        account.realign(state, apartment_id, period["start"], next_start)
-
-
 def _set_apartment(state: Account, target: Target, value: str):
-    """Moves a meter to another apartment, whose periods then decide its reading flags, while the
-    source's periods it closed and the target's periods it now closes follow their closing
-    readings. Check refuses an apartment that has a live meter of the type."""
+    """Moves a meter never billed to another apartment. A billed meter is refused, naming its
+    latest bill, so that a meter's bills stay under one apartment, the one a cancel reads them
+    from. Check refuses an apartment that has a live meter of the type."""
     meter = _record(state, target)
-    source = meter["apartment_id"]
+    if meter["billed_to"] is not None:
+        apartment_id, bill, _ = _bill_lines(state, target.id)[-1]
+        named = _bill_named(state, apartment_id, bill)
+        raise _Refused(texts.billed_meter_locked(meter["type"], target.id, *named))
     meter["apartment_id"] = value
-    readings = state.readings[meter["serial"]]
-    closed_starts = {r["closes_period"] for r in readings}
-    left = [p for p in state.periods[source] if p["start"] in closed_starts]
-    if readings and not any(covers(p, readings[0]["date"]) for p in state.periods[value]):
-        _copy_periods(state, source, value)
-    rebuild_flags(readings, state.periods[value])
-    for period in left:
-        _follow_closing_readings(state, source, period)
-    for period in list(state.periods[value]):
-        if any(r["closes_period"] == period["start"] for r in readings):
-            _follow_closing_readings(state, value, period)
-
-
-def _set_retired_at(state: Account, target: Target, value: str | None):
-    meter = _record(state, target)
-    meter["retired_at"] = value
-    if value is None:
-        _rebuild_restored(state, meter)
 
 
 def _set_reading_date(state: Account, target: Target, value: str):
-    """A closing reading's period follows it. Any other reading whose new date leaves a counted
-    reading before its period's start re-flags the meter from the period dates, and a period
-    whose closing reading that moves follows it."""
+    """A reading a bill counts inside its stretch keeps counting while it is re-dated within that
+    stretch. Re-dated out of it, a reset is refused, and any other reading takes the late rule."""
     serial = target.parts[0]
     reading = _record(state, target)
+    _refuse_bill_edge(state, serial, reading)
+    stretch = _billed_stretch(state, serial, reading)
+    stays_counted = False
+    if stretch is not None:
+        _, _, bill_line = stretch
+        stays_counted = bill_line["start"] < reading_key(value, reading["seq"]) < bill_line["end"]
+        if not stays_counted:
+            _refuse_reset_leaving(state, serial, reading, stretch)
     reading["date"] = value
-    readings = state.readings[serial]
-    _sort_readings(readings)
-    apartment_id = account.records(state, "meter")[serial]["apartment_id"]
-    periods = state.periods[apartment_id]
-    if reading["closes_period"] is not None:
-        account.realign(state, apartment_id, reading["closes_period"], reading["opens_period"])
-    elif any(misdated(readings, p) for p in periods):
-        closed_starts = {r["closes_period"] for r in readings}
-        rebuild_flags(readings, periods)
-        closed_starts |= {r["closes_period"] for r in readings}
-        for period in list(periods):
-            if period["start"] in closed_starts:
-                _follow_closing_readings(state, apartment_id, period)
-
-
-def _refuse_open_elsewhere(state: Account, apartment_id, kept: list):
-    """Refuses while a period of the apartment outside kept is open, since the caller is about to
-    open one and two open periods are illegal. An earlier operation of the message leaves such a
-    period when it moves a closed period past the open one."""
-    others = [p for p in state.periods[apartment_id] if not any(p is k for k in kept)]
-    if any(p["closed_on"] is None for p in others):
-        raise _Refused(texts.two_open_periods(_apartment_name(state, apartment_id)))
-
-
-def _reopen(state: Account, apartment_id, start):
-    """Clears a period's close, and the open period after it merges back: its row goes and its
-    opening readings open the reopened period for a meter that has none there. A live meter still
-    with no opening there opens it on its latest reading at or before the close, when that reading
-    lies inside the period or stands over from the period straight before, which ended no earlier
-    than the day before this one started, as a rebuild carries it: the units from it to the
-    meter's next photo then count here and nowhere else. Across a vacancy gap nothing stands for
-    the meter, since the units there are nobody's, so its next photo opens the period. A closed
-    period after it is refused, as is an open period anywhere else."""
-    periods = state.periods[apartment_id]
-    index = [p["start"] for p in periods].index(start)
-    following = periods[index + 1 : index + 2]
-    if following and following[0]["closed_on"] is not None:
-        raise _Refused(texts.reopen_refused(_apartment_name(state, apartment_id), parse_iso(start)))
-    _refuse_open_elsewhere(state, apartment_id, [periods[index], *following])
-    merged = [p["start"] for p in following]
-    ended = periods[index]["closed_on"]
-    carried = index > 0 and start <= next_day(periods[index - 1]["closed_on"])
-    periods[index]["closed_on"] = None
-    if merged:
-        periods.remove(following[0])
-    for meter in state.meters:
-        if meter["apartment_id"] != apartment_id:
-            continue
-        readings = state.readings[meter["serial"]]
-        opener = None if any(r["opens_period"] == start for r in readings) else start
-        for r in readings:
-            if r["closes_period"] == start:
-                r["closes_period"] = None
-            if r["opens_period"] in merged:
-                r["opens_period"] = opener
-        if meter["retired_at"] is None and not any(r["opens_period"] == start for r in readings):
-            standing = [r for r in readings if r["date"] <= ended]
-            if standing and (standing[-1]["date"] >= start or carried):
-                standing[-1]["opens_period"] = start
-
-
-def _detach(state: Account, serial, reading) -> str | None:
-    """Takes the reading off its meter and returns the period it opened. A closing reading gives
-    its flags to the previous reading after the opening, as a close would, and the periods follow
-    it; with none, the period reopens once the reading is gone, so the reopen sees the readings
-    that stay. An opening alone passes to the meter's next reading in that period. A closing
-    reading that already opens the next period cannot take it, so that is refused: the period's
-    units would have no opening to count from. A period whose flags cannot be read is refused as
-    check would refuse it, since the copy may be half changed by an earlier operation of the
-    message."""
-    apartment_id = _meter(state, serial)["apartment_id"]
-    readings = state.readings[serial]
-    periods = {p["start"]: p for p in state.periods[apartment_id]}
-    opens, closes = reading["opens_period"], reading["closes_period"]
-    for start in (opens, closes):
-        if start is not None and not flags_in_order(readings, periods[start]):
-            raise _Refused(texts.closing_before_opening(serial, parse_iso(start)))
-    next_ones = [] if opens is None else period_readings(readings, periods[opens])[1:]
-    previous = [] if closes is None else period_readings(readings, periods[closes])[1:-1]
-    reading.update(opens_period=None, closes_period=None)
-    readings.remove(reading)
-    if closes is None:
-        if next_ones and next_ones[0]["opens_period"] is None:
-            next_ones[0]["opens_period"] = opens
-        elif next_ones and next_ones[0]["closes_period"] == opens:
-            raise _Refused(texts.period_loses_opening(serial, parse_iso(opens)))
-    elif previous:
-        previous[-1].update(opens_period=opens, closes_period=closes)
-        account.realign(state, apartment_id, closes, opens)
-    else:
-        _reopen(state, apartment_id, closes)
-    return opens
+    _sort_readings(state.readings[serial])
+    if not stays_counted:
+        _set_late(state, serial, reading)
 
 
 def _drop_empty_place(state: Account, apartment_id):
-    """Removes an apartment left with no meter and no period, then its property if it has no other
-    apartment."""
-    if state.periods[apartment_id] or any(m["apartment_id"] == apartment_id for m in state.meters):
+    """Removes an apartment left with no meter, then its property if it has no other apartment."""
+    if any(m["apartment_id"] == apartment_id for m in state.meters):
         return
     apartment = account.records(state, "apartment")[apartment_id]
     state.apartments.remove(apartment)
-    del state.periods[apartment_id]
+    del state.bills[apartment_id]
     if not any(a["property_id"] == apartment["property_id"] for a in state.apartments):
         state.properties.remove(account.records(state, "property")[apartment["property_id"]])
 
@@ -460,96 +388,36 @@ def _replaced_meter(state: Account, meter) -> dict | None:
     return None
 
 
-def _rebuild_restored(state: Account, meter):
-    """A retired meter took no part in the closes after it left, so back live it takes its flags
-    from the periods. Left as they were, its opening in a closed period would have no closing, and
-    its next photos would count there too."""
-    rebuild_flags(state.readings[meter["serial"]], state.periods[meter["apartment_id"]])
-
-
-def _drop_if_emptied(state: Account, meter, opened: set):
+def _drop_if_emptied(state: Account, meter):
     """The rule of a meter's last reading, undoing its link, once that reading has left it. A live
     meter's replacement of another is undone, found through the link rather than by date, since a
-    corrected reading date leaves retired_at behind. The periods in opened, the starts its readings
-    opened, go when no reading opens them now, and then the apartment and property when that
+    corrected reading date leaves retired_at behind; then the apartment and property go when that
     empties them."""
     if state.readings[meter["serial"]]:
         return
-    apartment_id = meter["apartment_id"]
     replaced = _replaced_meter(state, meter) if meter["retired_at"] is None else None
     if replaced is not None:
         replaced["retired_at"] = None
     state.meters.remove(meter)
     del state.readings[meter["serial"]]
-    opening = {r["opens_period"] for r in account.apartment_readings(state, apartment_id)}
-    state.periods[apartment_id] = [
-        p for p in state.periods[apartment_id] if p["start"] not in opened or p["start"] in opening
-    ]
-    if replaced is not None:
-        _rebuild_restored(state, replaced)
-    _drop_empty_place(state, apartment_id)
-
-
-def _takes_opening(periods: list, joined: list, reading) -> bool:
-    """True when reading falls before the meter's first reading, inside the period that one opens.
-    A first reading that closes the period before keeps its opening: that row stands for the meter
-    between the two, so an opening before it would count the same units in both."""
-    first = next(iter(joined), None)
-    if first is None or first["opens_period"] is None or reading["date"] >= first["date"]:
-        return False
-    period = next(p for p in periods if p["start"] == first["opens_period"])
-    return first["closes_period"] in (None, period["start"]) and covers(period, reading["date"])
+    _drop_empty_place(state, meter["apartment_id"])
 
 
 def _set_reading_serial(state: Account, target: Target, value: str):
-    """Moves a reading to another meter. Dated before a meter of its type's first reading, inside
-    the period that reading opens, it takes the opening. Otherwise it joins as a saved reading
-    would when it is dated inside the open period, and an older reading opens nothing, since a
-    period it does not fall in is not its to open. A meter left with no reading follows the rule of
-    a meter's last reading."""
+    """Moves a reading to another meter, late there by that meter's billing start; a reset a bill
+    counts is refused. A meter left with no reading follows the rule of a meter's last reading."""
     serial = target.parts[0]
     reading = _record(state, target)
-    meter = _meter(state, serial)
-    kept = _meter(state, value)
-    opened = {_detach(state, serial, reading)}
+    _refuse_bill_edge(state, serial, reading)
+    stretch = _billed_stretch(state, serial, reading)
+    if stretch is not None:
+        _refuse_reset_leaving(state, serial, reading, stretch)
+    state.readings[serial].remove(reading)
     joined = state.readings[value]
-    periods = state.periods[kept["apartment_id"]]
-    current = open_period(periods)
-    if kept["type"] == meter["type"] and _takes_opening(periods, joined, reading):
-        reading["opens_period"] = joined[0]["opens_period"]
-        joined[0]["opens_period"] = None
-    elif current is not None and covers(current, reading["date"]):
-        reading["opens_period"] = joining_opens(current, joined)
-    else:
-        reading["opens_period"] = None
     joined.append(reading)
     _sort_readings(joined)
-    _drop_if_emptied(state, meter, opened)
-
-
-def _set_period_start(state: Account, target: Target, value: str):
-    account.move_period(state, target.parts[0], _record(state, target), value)
-
-
-def _set_closing(state: Account, target: Target, value: str):
-    """The re-close rule: the chosen reading takes both flags of its meter's closing reading in the
-    period, and the periods follow it. A meter with none there has nothing to replace, and a
-    reading that opens or closes another period would lose that flag."""
-    apartment_id, start = target.parts
-    serial = value.partition("|")[0]
-    meter = account.records(state, "meter")[serial]
-    closing = [r for r in state.readings[serial] if r["closes_period"] == start]
-    if meter["apartment_id"] != apartment_id or not closing:
-        raise _Refused(texts.no_closing_reading(serial, parse_iso(start)))
-    chosen = account.records(state, "reading")[value]
-    for other in (chosen["closes_period"], chosen["opens_period"]):
-        if other not in (None, start):
-            raise _Refused(texts.closing_reading_taken(chosen, parse_iso(other)))
-    [old] = closing
-    opens = old["opens_period"]
-    old.update(opens_period=None, closes_period=None)
-    chosen.update(opens_period=opens, closes_period=start)
-    account.realign(state, apartment_id, start, opens)
+    _set_late(state, value, reading)
+    _drop_if_emptied(state, _meter(state, serial))
 
 
 def _set_tariff_date(state: Account, target: Target, value: str):
@@ -557,123 +425,42 @@ def _set_tariff_date(state: Account, target: Target, value: str):
     state.tariffs.sort(key=lambda t: t["effective_date"])
 
 
-def _set_closed_on(state: Account, target: Target, value: str | None):
-    """Clearing reopens the period. A date is refused, since a close's date is its latest closing
-    reading's: it moves with that reading's date or with another choice of closing reading."""
-    apartment_id, start = target.parts
-    if value is not None:
-        name = _apartment_name(state, apartment_id)
-        raise _Refused(texts.closed_on_follows_readings(name, parse_iso(start)))
-    _reopen(state, apartment_id, start)
-
-
-def _is_vacant(state: Account, apartment_id, period) -> bool:
-    """A vacate is stored as nothing more than a close with no next period."""
-    return period["closed_on"] is not None and state.periods[apartment_id][-1] is period
-
-
-def _undo_vacate(state: Account, apartment_id, period):
-    """Turns the close into the ordinary one: the next period starts the day after with the same
-    length, opened by the closing readings. A row that also opens the closed period is refused,
-    since one row has room for one opening, as is an open period anywhere in the apartment."""
-    closing = _closing_rows(state, apartment_id, period["start"])
-    if any(r["opens_period"] == period["start"] for r in closing):
-        name = _apartment_name(state, apartment_id)
-        raise _Refused(texts.closing_row_opens_its_period(name, parse_iso(period["start"])))
-    _refuse_open_elsewhere(state, apartment_id, [])
-    start = next_day(period["closed_on"])
-    state.periods[apartment_id].append(new_period(start, period["months"]))
-    for r in closing:
-        r["opens_period"] = start
-
-
-def _add_vacate(state: Account, apartment_id, period):
-    """Turns the close into a vacate: the next period goes and the closing readings stop opening
-    it. An open period has no close to turn, and a next period that is closed or holds readings of
-    its own is refused, since those readings would stop counting."""
-    name = _apartment_name(state, apartment_id)
-    if period["closed_on"] is None:
-        raise _Refused(texts.vacate_open_period(name))
-    periods = state.periods[apartment_id]
-    following = periods[periods.index(period) + 1]
-    next_start = parse_iso(following["start"])
-    if following["closed_on"] is not None:
-        raise _Refused(texts.vacate_next_closed(name, next_start))
-    held = [
-        r
-        for m in state.meters
-        if m["apartment_id"] == apartment_id
-        for r in period_readings(state.readings[m["serial"]], following)
-    ]
-    if any(r["closes_period"] != period["start"] for r in held):
-        raise _Refused(texts.vacate_next_holds_readings(name, next_start))
-    for r in held:
-        r["opens_period"] = None
-    periods.remove(following)
-
-
-def _set_vacant(state: Account, target: Target, value: bool):
-    change = _add_vacate if value else _undo_vacate
-    change(state, target.parts[0], _record(state, target))
-
-
 # (record, field) -> sets a field whose change is more than its value in its own attribute. Every
 # other field in _ATTRIBUTES takes the typed value as it is.
 REWRITES: dict[tuple[str, str], Callable[[Account, Target, object], None]] = {
-    ("apartment", "months"): _set_apartment_months,
     ("meter", "display"): _set_display,
     ("meter", "serial"): _set_serial,
     ("meter", "type"): _set_type,
     ("meter", "apartment"): _set_apartment,
-    ("meter", "retired_at"): _set_retired_at,
     ("reading", "date"): _set_reading_date,
     ("reading", "serial"): _set_reading_serial,
-    ("period", "start"): _set_period_start,
-    ("period", "closing"): _set_closing,
-    ("period", "closed_on"): _set_closed_on,
-    ("period", "vacant"): _set_vacant,
     ("tariff", "effective_date"): _set_tariff_date,
 }
 
 
-def _remove_reading(state: Account, serial, reading):
-    meter = _meter(state, serial)
-    _drop_if_emptied(state, meter, {_detach(state, serial, reading)})
-
-
 def _delete_reading(state: Account, target: Target):
-    """A reset passes to the next reading, whose count would otherwise run back across it. A
-    reading moved to another meter takes its reset along, since it never happened on this one."""
+    """A counted reset passes to the next reading, whose count would otherwise run back across it;
+    a late reading's reset counts in no bill, so it passes nowhere. A reading moved to another
+    meter takes its reset along, since it never happened on this one."""
     serial = target.parts[0]
     reading = _record(state, target)
+    _refuse_bill_edge(state, serial, reading)
     readings = state.readings[serial]
     following = readings[readings.index(reading) + 1 : readings.index(reading) + 2]
-    if reading["resets"] and following:
+    if reading["resets"] and following and billing.counted([reading]):
         following[0]["resets"] = True
-    _remove_reading(state, serial, reading)
+    readings.remove(reading)
+    _drop_if_emptied(state, _meter(state, serial))
 
 
 def _delete_meter(state: Account, target: Target):
-    """Its rows go at once, so another meter's history stands. Each period it closed, latest first,
-    reopens with no closing reading left, and follows those left when its date was this meter's.
-    The meter then goes by the rule of a meter's last reading, with every period it opened."""
-    meter = _record(state, target)
-    apartment_id = meter["apartment_id"]
-    readings = state.readings[target.id]
-    opened = {r["opens_period"] for r in readings}
-    closed = [r["closes_period"] for r in reversed(readings) if r["closes_period"] is not None]
-    readings.clear()
-    for start in closed:
-        if _closing_rows(state, apartment_id, start):
-            period = account.records(state, "period")[account.period_id(apartment_id, start)]
-            _follow_closing_readings(state, apartment_id, period)
-        else:
-            _reopen(state, apartment_id, start)
-    _drop_if_emptied(state, meter, opened)
+    """Its readings go at once, so the meter goes by the rule of a meter's last reading."""
+    state.readings[target.id].clear()
+    _drop_if_emptied(state, _record(state, target))
 
 
 def _delete_apartment(state: Account, target: Target):
-    """Refused while it holds a meter; with none, its periods hold no reading and go with it."""
+    """Refused while it holds a meter; with none, it has no bill either."""
     apartment = _record(state, target)
     held = [
         texts.meter_name(m["type"], m["serial"])
@@ -683,7 +470,7 @@ def _delete_apartment(state: Account, target: Target):
     if held:
         raise _Refused(texts.apartment_holds_meters(apartment["name"], held))
     state.apartments.remove(apartment)
-    del state.periods[target.id]
+    del state.bills[target.id]
 
 
 def _delete_property(state: Account, target: Target):
@@ -698,8 +485,7 @@ def _delete_tariff(state: Account, target: Target):
     state.tariffs.remove(_record(state, target))
 
 
-# Record kind -> deletes a record of that kind. A period has no entry: readings' flags name its
-# row, so it goes only by the reading rule or a reopen.
+# Record kind -> deletes a record of that kind.
 DELETES: dict[str, Callable[[Account, Target], None]] = {
     "property": _delete_property,
     "apartment": _delete_apartment,
@@ -709,33 +495,13 @@ DELETES: dict[str, Callable[[Account, Target], None]] = {
 }
 
 
-def _closing_id(state: Account, target: Target, raw: str | None) -> str | None:
-    """The id of the period's closing reading on the meter that raw, a reading's id, belongs to;
-    None when raw names no meter or that meter has none there."""
-    serial = None if raw is None else raw.partition("|")[0]
-    if serial not in state.readings:
-        return None
-    closing = [r for r in state.readings[serial] if r["closes_period"] == target.parts[1]]
-    return account.reading_id(serial, closing[0]) if closing else None
-
-
 def _typed(state: Account, target: Target, field, record, raw: str | None):
     """The field's value on record, in the form the field's parser returns; raw is the operation's
-    value. An apartment's length is its open period's while it has one, since that is the length
-    its next close carries. A period closes on one reading per meter, so its closing reading is
-    the one of the meter the new value names."""
+    value."""
     if field.kind == "display":
         return account.display_position(record)
-    if (field.record, field.name) == ("apartment", "months"):
-        current = open_period(state.periods[record["id"]])
-        if current is not None:
-            return current["months"]
     if (field.record, field.name) == ("reading", "serial"):
         return target.parts[0]
-    if (field.record, field.name) == ("period", "closing"):
-        return _closing_id(state, target, raw)
-    if (field.record, field.name) == ("period", "vacant"):
-        return _is_vacant(state, target.parts[0], record)
     return record[_ATTRIBUTES[(field.record, field.name)]]
 
 
@@ -760,9 +526,6 @@ def _record_label(state: Account, target: Target, record) -> str:
         serial = target.parts[0]
         meter = account.records(state, "meter")[serial]
         return texts.reading_label(meter["type"], serial, parse_iso(record["date"]))
-    if target.record == "period":
-        apartment = account.records(state, "apartment")[target.parts[0]]
-        return texts.period_label(apartment["name"], parse_iso(record["start"]))
     if target.record == "delegate":
         return texts.delegate_label(record["email"])
     return texts.tariff_label(parse_iso(record["effective_date"]))
@@ -826,9 +589,6 @@ def _deleted(before: Account, state: Account, operation: Operation) -> Deletion:
     target, record = _located(before, operation)
     if target.record == "delegate":
         raise _Refused(texts.delegate_not_removable(target.id))
-    if target.record not in DELETES:
-        name = _apartment_name(state, target.parts[0])
-        raise _Refused(texts.period_not_deletable(name, parse_iso(record["start"])))
     if target.id in account.records(state, target.record):
         DELETES[target.record](state, target)
     return Deletion(_deletion_line(before, target, record))
@@ -863,7 +623,7 @@ def _applied(
 _OWNER_ONLY_DELETES = ("apartment", "property", "delegate")
 
 # The order deletes run in, so a record is emptied before what holds it is deleted.
-_DELETE_ORDER = ("reading", "meter", "tariff", "period", "apartment", "property")
+_DELETE_ORDER = ("reading", "meter", "tariff", "apartment", "property")
 
 
 def _application_rank(operation: Operation) -> tuple[int, int]:
@@ -892,82 +652,230 @@ def _earlier_row(earlier: dict, meter) -> dict:
     return earlier[next(serial for serial in serials if serial in earlier)]
 
 
-def _starts_of_copy(before: Account, after: Account) -> dict:
-    """Key: the id() of a period row of the untouched copy after
-    Value: (that row, its start). The start stays the period's name once a rewrite moves it in
-    place; holding the row keeps its id from going to a period the plan creates after removing it"""
+def _rebilled_line(state: Account, bill_line) -> dict:
+    """The line recomputed from its meter's readings at the price and prepaid amount it was billed
+    at; a line with no price, or whose meter changed type, takes the price in force on its end
+    date, and a changed type takes the apartment's prepaid amount for the new type."""
+    serial = bill_line["serial"]
+    meter = _meter(state, serial)
+    readings = state.readings[serial]
+    by_key = {_key(r): r for r in readings}
+    computed = billing.line(
+        meter, readings, by_key[bill_line["start"]], by_key[bill_line["end"]], state.tariffs, None
+    )
+    price, amount, changed = computed.price, computed.amount, computed.tariff_changed
+    same_type = bill_line["type"] == meter["type"]
+    if bill_line["price"] is not None and same_type:
+        price = bill_line["price"]
+        amount = billing.charge(computed.units, price)
+        changed = bill_line["tariff_changed"]
+    prepaid = bill_line["prepaid"]
+    if not same_type:
+        apartment = account.records(state, "apartment")[meter["apartment_id"]]
+        prepaid = apartment[PREPAID_FIELDS[meter["type"]]]
     return {
-        id(row): (row, period["start"])
-        for apartment_id, periods in before.periods.items()
-        for period, row in zip(periods, after.periods[apartment_id], strict=True)
+        **bill_line,
+        "type": meter["type"],
+        "units": computed.units,
+        "price": price,
+        "amount": amount,
+        "tariff_changed": changed,
+        "prepaid": prepaid,
+        "allowance": billing.allowance(prepaid, computed.start["date"], computed.end["date"]),
     }
 
 
-def _earlier_start(starts: dict, period) -> str:
-    """The period's start before the plan; a row the plan created has only its own."""
-    return starts[id(period)][1] if id(period) in starts else period["start"]
+def rebill(state: Account):
+    """Recomputes every bill of state in place from its readings and tariffs. A bill nothing
+    touched comes out as it was stored."""
+    for bills in state.bills.values():
+        for bill in bills:
+            bill["meters"] = [_rebilled_line(state, bill_line) for bill_line in bill["meters"]]
+            bill.update(billing.sums(bill["meters"]))
 
 
-def _all_figures(state: Account, today: date, key_of) -> dict:
-    """Key: key_of(meter, period)
-    Value: the (meter, period start, Figures or None) of that meter in that period"""
+def changed_bills(
+    before: Account, after: Account, shown=lambda bill: bill
+) -> list[tuple[str, dict]]:
+    """(apartment id, bill of after) of each bill whose shown(row) after changes, the whole row by
+    default."""
+    return [
+        (apartment_id, bill)
+        for apartment_id, bills in after.bills.items()
+        for bill, was in zip(bills, before.bills[apartment_id], strict=True)
+        if shown(bill) != shown(was)
+    ]
+
+
+def bill_figures(bill) -> tuple:
+    """What a bill's report states of its figures: each line's type, units, price, amount and
+    allowance, and the total and amount to pay. A renamed meter changes its lines' serial and none
+    of these."""
+    lines = [
+        (line["type"], line["units"], line["price"], line["amount"], line["allowance"])
+        for line in bill["meters"]
+    ]
+    return (*lines, (bill["total"], bill["to_pay"]))
+
+
+def _bill_figures(state: Account) -> dict:
+    """Key: (apartment id, bill created, the line's position on the bill)
+    Value: (the line, its Figures)"""
     return {
-        key_of(m, p): (
-            m,
-            p["start"],
-            figures(m["type"], state.readings[m["serial"]], p, state.tariffs, today),
+        (apartment_id, bill["created"], index): (
+            bill_line,
+            Figures(bill_line["units"], bill_line["amount"], bill_line["allowance"]),
         )
-        for m in state.meters
-        for p in state.periods[m["apartment_id"]]
+        for apartment_id, bills in state.bills.items()
+        for bill in bills
+        for index, bill_line in enumerate(bill["meters"])
     }
+
+
+def _unbilled_figures(state: Account, key_of) -> dict:
+    """Key: key_of(meter)
+    Value: (the meter, the ISO day its unbilled stretch starts or None, its Figures or None)"""
+    found = {}
+    for meter in state.meters:
+        readings = state.readings[meter["serial"]]
+        start = billing.billing_start(meter, readings)
+        rest = billing.unbilled(meter, readings)
+        figures = None
+        if rest:
+            stretch = billing.line(meter, readings, start, rest[-1], state.tariffs, None)
+            figures = Figures(stretch.units, stretch.amount)
+        found[key_of(meter)] = (meter, None if start is None else start["date"], figures)
+    return found
 
 
 def _shown_figures(f: Figures | None) -> tuple | None:
     """The figures as the card compares them, so two that bill the same are not a change: a zero
-    charge bills what no charge does, as a period just opened with no use yet shows."""
+    charge bills what no charge does, as a stretch with no use yet shows."""
     if f is None:
         return None
-    billed = None if f.amount == 0 else f.amount
-    return f.consumption.units, billed
+    return f.units, None if f.amount == 0 else f.amount, f.allowance
 
 
-def _compared(before: Account, after: Account, starts: dict, today: date) -> list[FigureChange]:
-    """Figures are matched by the apartment, period and meter as before named them, so a rename
-    or a moved period is compared with itself. A pair only one side has reads as no figures on
-    the other."""
+def _compared(before: Account, after: Account) -> list[FigureChange]:
+    """Each bill line, then each meter's unbilled stretch, whose figures differ. A meter is matched
+    by its serial before the change, so a rename is compared with itself; a stretch only one side
+    has reads as no figures on the other."""
     earlier = account.records(before, "meter")
 
-    def named_as_before(meter, period) -> tuple:
-        start = _earlier_start(starts, period)
-        return meter["apartment_id"], start, _earlier_row(earlier, meter)["serial"]
-
-    old = _all_figures(before, today, lambda m, p: (m["apartment_id"], p["start"], m["serial"]))
-    new = _all_figures(after, today, named_as_before)
-
-    def change(state: Account, meter, start, before_type, was, now) -> FigureChange:
-        apartment = account.records(state, "apartment")[meter["apartment_id"]]
+    def change(
+        state: Account,
+        apartment_id,
+        meter_type,
+        serial,
+        start,
+        before_start,
+        billed,
+        before_type,
+        was,
+        now,
+    ) -> FigureChange:
+        apartment = account.records(state, "apartment")[apartment_id]
         prop = account.records(state, "property")[apartment["property_id"]]
-        serial = meter["serial"]
         return FigureChange(
-            prop["name"], apartment["name"], meter["type"], serial, start, before_type, was, now
+            prop["name"],
+            apartment["name"],
+            meter_type,
+            serial,
+            start,
+            before_start,
+            billed,
+            before_type,
+            was,
+            now,
         )
 
     changes = []
-    for key, (meter, start, now) in new.items():
-        before_type, was = meter["type"], None
-        if key in old:
-            before_type, was = old[key][0]["type"], old[key][2]
+    old_lines = _bill_figures(before)
+    for key, (bill_line, now) in _bill_figures(after).items():
+        was_line, was = old_lines[key]
         if _shown_figures(was) != _shown_figures(now):
-            changes.append(change(after, meter, start, before_type, was, now))
+            start = billing.key_day(bill_line["start"])
+            changes.append(
+                change(
+                    after,
+                    key[0],
+                    bill_line["type"],
+                    bill_line["serial"],
+                    start,
+                    start,
+                    True,
+                    was_line["type"],
+                    was,
+                    now,
+                )
+            )
+    old = _unbilled_figures(before, lambda m: m["serial"])
+    new = _unbilled_figures(after, lambda m: _earlier_row(earlier, m)["serial"])
+    for key, (meter, start, now) in new.items():
+        before_type, was_start, was = meter["type"], None, None
+        if key in old:
+            before_type, was_start, was = old[key][0]["type"], old[key][1], old[key][2]
+        if _shown_figures(was) != _shown_figures(now):
+            changes.append(
+                change(
+                    after,
+                    meter["apartment_id"],
+                    meter["type"],
+                    meter["serial"],
+                    start if now is not None else was_start,
+                    was_start,
+                    False,
+                    before_type,
+                    was,
+                    now,
+                )
+            )
     for key, (meter, start, was) in old.items():
         if key not in new and was is not None:
-            changes.append(change(before, meter, start, meter["type"], was, None))
+            changes.append(
+                change(
+                    before,
+                    meter["apartment_id"],
+                    meter["type"],
+                    meter["serial"],
+                    start,
+                    start,
+                    False,
+                    meter["type"],
+                    was,
+                    None,
+                )
+            )
     return changes
 
 
-def repriced(before: Account, after: Account, today: date) -> list[FigureChange]:
-    """The figures that differ in after, a copy of before whose tariffs alone changed."""
-    return _compared(before, after, _starts_of_copy(before, after), today)
+def _negative_line_refusals(state: Account) -> list[str]:
+    """A bill line the rebill leaves with negative units, its value running back with no reset:
+    no bill counts such a stretch, so the change is refused, naming the bill and the fall."""
+    refusals = []
+    for apartment_id, bills in state.bills.items():
+        for bill in bills:
+            for bill_line in bill["meters"]:
+                if bill_line["units"] >= 0:
+                    continue
+                readings = state.readings[bill_line["serial"]]
+                by_key = {_key(r): r for r in readings}
+                start, end = by_key[bill_line["start"]], by_key[bill_line["end"]]
+                earlier, later = billing.first_drop(readings, start, end)
+                named = _bill_named(state, apartment_id, bill)
+                refusals.append(
+                    texts.bill_line_runs_back(
+                        bill_line["type"], bill_line["serial"], *named, earlier, later
+                    )
+                )
+    return refusals
+
+
+def repriced(before: Account, after: Account) -> list[FigureChange]:
+    """The figures that differ in after, a copy of before whose tariffs alone changed; rebills
+    after."""
+    rebill(after)
+    return _compared(before, after)
 
 
 def _addresses(state: Account) -> set[str]:
@@ -1079,196 +987,6 @@ def _repeated_tariffs(state: Account) -> set[str]:
     return {effective for effective, count in dates.items() if count > 1}
 
 
-def _overlaps(state: Account) -> set[tuple]:
-    """(apartment id, start) pairs of periods that run into the next one, or that close before
-    they start. A period may start on the day its neighbor closed, since a closing reading can
-    stand for both."""
-    found = set()
-    for apartment_id, periods in state.periods.items():
-        for p in periods:
-            if p["closed_on"] is not None and p["closed_on"] < p["start"]:
-                found.add((apartment_id, p["start"]))
-        for p, following in pairwise(periods):
-            starts_with_it = following["start"] <= p["start"]
-            if starts_with_it or p["closed_on"] is None or following["start"] < p["closed_on"]:
-                found.add((apartment_id, p["start"]))
-    return found
-
-
-def _misdated_rows(state: Account) -> dict:
-    """Each reading counted in a period it is dated before, keyed by the row rather than the
-    meter, so a renamed meter keeps its key.
-    Key: (period start, the reading's seq)
-    Value: (the meter's serial, the reading's date)"""
-    return {
-        (p["start"], r["seq"]): (m["serial"], r["date"])
-        for m in state.meters
-        for p in state.periods[m["apartment_id"]]
-        for r in misdated(state.readings[m["serial"]], p)
-    }
-
-
-def _misordered_flags(state: Account) -> set[tuple]:
-    """(serial, period start) pairs whose flags period_readings could not read."""
-    return {
-        (m["serial"], p["start"])
-        for m in state.meters
-        for p in state.periods[m["apartment_id"]]
-        if not flags_in_order(state.readings[m["serial"]], p)
-    }
-
-
-def _unclosed_openings(state: Account) -> dict:
-    """An opening followed by the opening of another period with no closing between them. A period
-    with no closing runs to the meter's last reading, so it would count the next one's units too.
-    A row that opens and closes one period leaves nothing running.
-    Key: (start, the opening row's seq), which a renamed meter keeps
-    Value: the meter's serial"""
-    found = {}
-    for serial, readings in state.readings.items():
-        running = None
-        for r in readings:
-            if r["closes_period"] is not None:
-                running = None
-            opens = r["opens_period"]
-            if opens is None or opens == r["closes_period"]:
-                continue
-            if running is None:
-                running = (opens, r["seq"])
-            elif running[0] != opens:
-                found[running] = serial
-                running = (opens, r["seq"])
-    return found
-
-
-def _new_faults(find, before: Account, after: Account) -> list[tuple]:
-    """The ((start, seq), value) pairs find holds of after and not of before, matched by the
-    reading row, so renaming a meter does not make an old fault new."""
-    earlier = find(before)
-    return [(key, value) for key, value in sorted(find(after).items()) if key not in earlier]
-
-
-def _opening_refusals(before: Account, after: Account) -> list[str]:
-    """Only an unclosed opening the change brought about, on a meter whose flags can be read."""
-    unreadable = {serial for serial, _ in _misordered_flags(after)}
-    return [
-        texts.opening_without_closing(serial, parse_iso(start))
-        for (start, _), serial in _new_faults(_unclosed_openings, before, after)
-        if serial not in unreadable
-    ]
-
-
-def _unclosed_live_meters(state: Account) -> dict:
-    """A live meter's opening in a closed period with no closing of its own there. Its next
-    readings would count in that period as well as in the open one.
-    Key: (start, the opening row's seq)
-    Value: the meter's serial"""
-    found = {}
-    for meter in state.meters:
-        if meter["retired_at"] is not None:
-            continue
-        readings = state.readings[meter["serial"]]
-        closing = {r["closes_period"] for r in readings}
-        for p in state.periods[meter["apartment_id"]]:
-            if p["closed_on"] is not None and p["start"] not in closing:
-                for r in readings:
-                    if r["opens_period"] == p["start"]:
-                        found[(p["start"], r["seq"])] = meter["serial"]
-    return found
-
-
-def _counted_rows(state: Account) -> list[tuple]:
-    """(serial, reading) for each reading some period of its meter's apartment counts."""
-    counted = []
-    for meter in state.meters:
-        readings = state.readings[meter["serial"]]
-        inside = [
-            r
-            for p in state.periods[meter["apartment_id"]]
-            if flags_in_order(readings, p)
-            for r in period_readings(readings, p)
-        ]
-        counted.extend((meter["serial"], r) for r in readings if any(r is i for i in inside))
-    return counted
-
-
-def _stranded_readings(before: Account, after: Account) -> list[tuple]:
-    """(serial, reading) of each reading of after that a period counted before and none counts
-    now. A row is followed by its seq, a stamp set when it is saved, so it is found wherever a
-    rename, merge or move left it; a seq two meters share counts once per meter."""
-    held = Counter(r["seq"] for rows in before.readings.values() for r in rows)
-    held.subtract(r["seq"] for rows in after.readings.values() for r in rows)
-    lost = Counter(r["seq"] for _, r in _counted_rows(before))
-    lost.subtract(r["seq"] for _, r in _counted_rows(after))
-    stranded = {seq for seq, count in lost.items() if count > held[seq]}
-    counted = {(serial, id(r)) for serial, r in _counted_rows(after)}
-    return [
-        (serial, r)
-        for serial, rows in after.readings.items()
-        for r in rows
-        if r["seq"] in stranded and (serial, id(r)) not in counted
-    ]
-
-
-def _holders_by_seq(state: Account) -> dict:
-    """Key: a reading's seq
-    Value: the serials of the meters holding a reading of that seq"""
-    holders = {}
-    for serial, readings in state.readings.items():
-        for r in readings:
-            holders.setdefault(r["seq"], set()).add(serial)
-    return holders
-
-
-def _dangling_flags(state: Account) -> list[tuple]:
-    """(serial, reading, start) for each flag on a row naming no period of its meter's apartment.
-    Such a row's period cannot be read, and the units it bounded have no period to count in."""
-    found = []
-    for meter in state.meters:
-        starts = {p["start"] for p in state.periods[meter["apartment_id"]]}
-        for r in state.readings[meter["serial"]]:
-            named = {r["opens_period"], r["closes_period"]} - {None}
-            found.extend((meter["serial"], r, start) for start in sorted(named - starts))
-    return found
-
-
-def _guard_refusals(before: Account, after: Account) -> list[str]:
-    """The billing failures, judged on the result alone, so no route to them gets past: a reading
-    that stops counting, a live meter that counts a closed period's successor twice, and a flag
-    naming a period its apartment no longer has. A reading on another meter than before is told to
-    change its date or go, since no reopen frees it. For any other stranded reading, only the
-    apartment's last period can be reopened alone, and a reading stranded past a close joins the
-    open period that makes, so that is the period named."""
-    meters = account.records(after, "meter")
-    holders = _holders_by_seq(before)
-
-    def stranded_line(serial, r) -> str:
-        meter = meters[serial]
-        day = parse_iso(r["date"])
-        if holders[r["seq"]].isdisjoint({serial, *meter["former_serials"]}):
-            return texts.moved_reading_stops_counting(serial, day)
-        return texts.reading_stops_counting(
-            serial, day, _apartment_name(after, meter["apartment_id"])
-        )
-
-    return [
-        *[stranded_line(serial, r) for serial, r in _stranded_readings(before, after)],
-        *[
-            texts.meter_left_unclosed(serial, parse_iso(start))
-            for (start, _), serial in _new_faults(_unclosed_live_meters, before, after)
-        ],
-        *[
-            texts.reading_names_missing_period(
-                serial,
-                parse_iso(r["date"]),
-                parse_iso(start),
-                _apartment_name(after, meters[serial]["apartment_id"]),
-            )
-            for serial, r, start in _dangling_flags(after)
-        ],
-    ]
-
-
 def _new(find, before: Account, after: Account) -> list:
     """What find sees in after and not in before, since a fault already on record is not this
     change's doing and must not block it."""
@@ -1293,49 +1011,6 @@ def _live_meter_refusals(before: Account, after: Account) -> list[str]:
     return refusals
 
 
-def _took_copies(before: Account, after: Account, source, apartment_id, starts: dict) -> bool:
-    """True when the apartment holds a period the plan made from one of the source's."""
-    source_starts = {p["start"] for p in before.periods[source]}
-    return any(
-        id(p) not in starts and p["start"] in source_starts for p in after.periods[apartment_id]
-    )
-
-
-def _arrivals(before: Account, after: Account, meter) -> list[tuple]:
-    """(source apartment, the dates of the rows that came from it) for the meter of after: all its
-    rows when it moved, and a merged-in meter's rows when that meter came from elsewhere."""
-    apartment_id = meter["apartment_id"]
-    rows = after.readings[meter["serial"]]
-    source = _earlier_row(account.records(before, "meter"), meter)["apartment_id"]
-    if source != apartment_id:
-        return [(source, [r["date"] for r in rows])]
-    arrivals = []
-    for gone, kept in _merged(before, after):
-        if kept["serial"] == meter["serial"] and gone["apartment_id"] != apartment_id:
-            brought = {r["seq"] for r in before.readings[gone["serial"]]}
-            days = [r["date"] for r in rows if r["seq"] in brought]
-            arrivals.append((gone["apartment_id"], days))
-    return arrivals
-
-
-def _uncovered_refusals(before: Account, after: Account, starts: dict) -> list[str]:
-    """Rows that came from another apartment, on a meter that kept the target's own periods, took
-    no copies, so a row no period covers, before them or after them, would stop counting."""
-    apartments = account.records(after, "apartment")
-    refusals = []
-    for meter in after.meters:
-        apartment_id = meter["apartment_id"]
-        periods = after.periods[apartment_id]
-        for source, days in _arrivals(before, after, meter):
-            if not periods or _took_copies(before, after, source, apartment_id, starts):
-                continue
-            uncovered = [d for d in days if not any(covers(p, d) for p in periods)]
-            if uncovered:
-                name = apartments[apartment_id]["name"]
-                refusals.append(texts.reassign_uncovered(name, [parse_iso(d) for d in uncovered]))
-    return refusals
-
-
 def _merged(before: Account, after: Account) -> list[tuple[dict, dict]]:
     """(gone row, kept row), both from before, for each meter that took another's readings: one
     that gained a former serial still in use before."""
@@ -1349,25 +1024,55 @@ def _merged(before: Account, after: Account) -> list[tuple[dict, dict]]:
     return pairs
 
 
-def _period_lines(name, periods: list, after_periods: list, starts: dict) -> list[str]:
-    """The apartment's periods the change removes or reopens, matched by their starts before it,
-    so a moved period is compared with itself."""
-    left = {_earlier_start(starts, p): p for p in after_periods}
-    lines = []
-    for p in periods:
-        start = parse_iso(p["start"])
-        if p["start"] not in left:
-            lines.append(texts.period_removed(name, start))
-        elif p["closed_on"] is not None and left[p["start"]]["closed_on"] is None:
-            lines.append(texts.period_reopened(name, start))
-    return lines
+def _bill_refusals(before: Account, after: Account) -> list[str]:
+    """Each bill of before whose lines no longer stand in after: the bill gone with its apartment,
+    or a line whose meter is gone, merged away or moved, or lacks one of its edge readings. A meter
+    named on two bills is refused once, naming the latest."""
+    refusals = {}
+    for apartment_id, bills in before.bills.items():
+        now = {b["created"]: b for b in after.bills.get(apartment_id, [])}
+        for was in bills:
+            bill = now.get(was["created"], was)
+            for bill_line in bill["meters"]:
+                if bill is was or not _line_stands(after, apartment_id, bill_line):
+                    named = _bill_named(before, apartment_id, was)
+                    refusals[bill_line["serial"]] = texts.billed_meter_locked(
+                        bill_line["type"], bill_line["serial"], *named
+                    )
+    return list(refusals.values())
 
 
-def _removal_lines(before: Account, after: Account, starts: dict) -> list[str]:
-    """Every record the change removes rather than renames, every period it reopens and every
-    replacement it undoes."""
+def _line_stands(state: Account, apartment_id, bill_line) -> bool:
+    meters = account.records(state, "meter")
+    serial = bill_line["serial"]
+    if serial not in meters or meters[serial]["apartment_id"] != apartment_id:
+        return False
+    keys = {_key(r) for r in state.readings[serial]}
+    return {bill_line["start"], bill_line["end"]} <= keys
+
+
+def _late_warnings(before: Account, after: Account) -> list[str]:
+    """A reading the change makes late, named with the end of the bill that covers its date. A row
+    is followed by its seq, so a renamed meter's late readings read as they were."""
+    was_late = {r["seq"] for rows in before.readings.values() for r in rows if r.get("late")}
+    warnings = []
+    for meter in after.meters:
+        readings = after.readings[meter["serial"]]
+        for r in readings:
+            if r.get("late") and r["seq"] not in was_late:
+                bills = after.bills[meter["apartment_id"]]
+                end = billing.covering_end(meter, readings, bills, r["date"])
+                warnings.append(
+                    texts.reading_turns_late(
+                        meter["type"], meter["serial"], parse_iso(r["date"]), parse_iso(end)
+                    )
+                )
+    return warnings
+
+
+def _removal_lines(before: Account, after: Account) -> list[str]:
+    """Every record the change removes rather than renames, and every replacement it undoes."""
     earlier = account.records(before, "meter")
-    apartments = account.records(before, "apartment")
     known = {s for m in after.meters for s in (m["serial"], *m["former_serials"])}
     lines = [
         texts.meter_removed(m["type"], m["serial"])
@@ -1383,9 +1088,6 @@ def _removal_lines(before: Account, after: Account, starts: dict) -> list[str]:
             and was["former_serials"] == meter["former_serials"]
         ):
             lines.append(texts.replacement_undone(meter["type"], meter["serial"]))
-    for apartment_id, periods in before.periods.items():
-        name = apartments[apartment_id]["name"]
-        lines.extend(_period_lines(name, periods, after.periods.get(apartment_id, []), starts))
     apartments_left = account.records(after, "apartment")
     properties_left = account.records(after, "property")
     lines.extend(
@@ -1401,35 +1103,12 @@ def _removal_lines(before: Account, after: Account, starts: dict) -> list[str]:
     return lines
 
 
-def _moved_openings(before: Account, after: Account) -> list[str]:
-    """The readings that come to open another period, on their own meter or on one they moved to.
-    A row is followed by its seq, so a renamed meter's openings read as they were."""
-    earlier = {}
-    for readings in before.readings.values():
-        for r in readings:
-            earlier.setdefault(r["seq"], set()).add(r["opens_period"])
-    meters = account.records(after, "meter")
-    return [
-        texts.opening_moved(
-            meters[serial]["type"],
-            serial,
-            r["value"],
-            parse_iso(r["date"]),
-            parse_iso(r["opens_period"]),
-        )
-        for serial, readings in after.readings.items()
-        for r in readings
-        if r["opens_period"] is not None and r["opens_period"] not in earlier[r["seq"]]
-    ]
-
-
-def check(before: Account, after: Account, starts: dict) -> tuple[list[str], list[str]]:
-    """The refusals and warnings of the change from before to after; starts is _starts_of_copy's
-    map. A value out of order is a warning, because fixing two wrong readings passes through an
-    out-of-order state. The guard, _guard_refusals' check of the result as a whole, speaks only
-    where no rule did, since a rule's reason is the sharper one."""
+def check(before: Account, after: Account) -> tuple[list[str], list[str]]:
+    """The refusals and warnings of the change from before to after. A value out of order is a
+    warning, because fixing two wrong readings passes through an out-of-order state. The bills'
+    check speaks only where no other rule did, and a reading turned late is named only when
+    nothing is refused, since only then do its bills stand."""
     display_refusals, display_warnings = _display_checks(before, after)
-    apartments = account.records(after, "apartment")
     refusals = [
         *_name_refusals(before, after),
         *display_refusals,
@@ -1438,29 +1117,15 @@ def check(before: Account, after: Account, starts: dict) -> tuple[list[str], lis
             for serial, day in _new(_same_day_clashes, before, after)
         ],
         *_live_meter_refusals(before, after),
-        *_uncovered_refusals(before, after, starts),
         *[texts.duplicate_tariff(parse_iso(d)) for d in _new(_repeated_tariffs, before, after)],
-        *[
-            texts.periods_overlap(apartments[apartment_id]["name"], parse_iso(start))
-            for apartment_id, start in _new(_overlaps, before, after)
-        ],
-        *[
-            texts.closing_before_opening(serial, parse_iso(start))
-            for serial, start in _new(_misordered_flags, before, after)
-        ],
-        *[
-            texts.reading_outside_period(serial, parse_iso(day), parse_iso(start))
-            for (start, _), (serial, day) in _new_faults(_misdated_rows, before, after)
-        ],
-        *_opening_refusals(before, after),
         *[texts.delegate_exists(a) for a in _new(_repeated_delegates, before, after)],
     ]
-    refusals = refusals or _guard_refusals(before, after)
+    refusals = refusals or _bill_refusals(before, after)
     warnings = [
         *_order_warnings(before, after),
         *display_warnings,
-        *_moved_openings(before, after),
-        *_removal_lines(before, after, starts),
+        *([] if refusals else _late_warnings(before, after)),
+        *_removal_lines(before, after),
         *_access_lines(before, after),
     ]
     return refusals, warnings
@@ -1543,11 +1208,10 @@ def _refuse_removal_for_role(before: Account, after: Account, role: str):
 
 def plan(before: Account, operations: list[Operation], today: date, role: str) -> Plan:
     """Applies the operations to a copy of before, by _in_application_order, for a user of the
-    role. Raises UnknownTarget, UnknownField or InvalidValue for an operation that cannot be
-    applied; before is never changed. A change over one transaction's rows is a refusal naming its
-    size."""
+    role, then rebills the copy. Raises UnknownTarget, UnknownField or InvalidValue for an
+    operation that cannot be applied; before is never changed. A change over one transaction's
+    rows is a refusal naming its size."""
     after = before.copy()
-    starts = _starts_of_copy(before, after)
     ordered = _in_application_order(operations)
     try:
         _refuse_for_role(ordered, role)
@@ -1557,10 +1221,14 @@ def plan(before: Account, operations: list[Operation], today: date, role: str) -
     except _Refused as refused:
         return Plan(after, [], [], [str(refused)], [])
     changes = [change for change in applied if change is not None]
-    refusals, warnings = check(before, after, starts)
+    refusals, warnings = check(before, after)
     if refusals:
         return Plan(after, changes, [], refusals, warnings)
+    rebill(after)
+    negative = _negative_line_refusals(after)
+    if negative:
+        return Plan(after, changes, [], negative, warnings)
     size = account.diff(before, after).size()
     if size > MAX_TRANSACTION_ITEMS:
         return Plan(after, changes, [], [texts.correction_too_large(size)], warnings)
-    return Plan(after, changes, _compared(before, after, starts, today), [], warnings)
+    return Plan(after, changes, _compared(before, after), [], warnings)

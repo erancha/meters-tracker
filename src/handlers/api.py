@@ -20,9 +20,7 @@ from dataclasses import asdict
 from datetime import date, timedelta
 from urllib.parse import unquote
 
-import boto3
-
-from common import access
+from common import access, config
 from common.engine import Action, AlreadyHandled, Choice, Engine, MessageFailed
 from common.files import Files
 from common.log import get_logger
@@ -84,24 +82,18 @@ class _LazyModel:
         return getattr(self._built, name)
 
 
-def _config():
-    with open(os.environ["APP_CONFIG_PATH"]) as f:
-        return json.load(f)
-
-
 def _files():
     return Files(os.environ["FILES_BUCKET"])
 
 
 def _engine(store):
     lambda_timeout = timedelta(seconds=int(os.environ["LAMBDA_TIMEOUT_SECONDS"]))
-    mailer = Mailer(boto3.client("ses"), os.environ["SES_SENDER"])
     return Engine(
         store,
         _LazyModel(),
         _files(),
-        mailer,
-        _config(),
+        Mailer.from_env(),
+        config.load(),
         lambda_timeout,
         os.environ["LLM_MODEL"],
     )
@@ -150,8 +142,9 @@ def _turn(store, user, raw_body):
         raise _Rejected(
             409, {"error": "already_handled", "snapshot": asdict(engine.snapshot(user))}
         )
-    except MessageFailed:
-        logger.exception("handling a stored message failed")
+    except MessageFailed as failed:
+        # The traceback logged is the cause's: the wrapper's own says only where it was raised.
+        logger.error("handling the stored message %s failed", failed, exc_info=failed.__cause__)
         raise _Rejected(503, {"error": "message_failed"})
     return response(200, asdict(result))
 
@@ -206,5 +199,5 @@ def _choice_action(choice):
 def _file_url(user, key):
     if key.split("/")[0] != user.account:
         return response(403, {"error": "forbidden"})
-    minutes = _config()["file_url_minutes"]
+    minutes = config.load()["file_url_minutes"]
     return response(200, {"url": _files().url(key, minutes)})

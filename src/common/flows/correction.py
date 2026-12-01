@@ -1,8 +1,9 @@
 """Correction flow: a change to saved records, planned on a copy of the account, shown on one card
 and written in one transaction on confirmation. Confirmation plans again from a fresh read, and
 when the card would say something else it is shown again and nothing is written; a plan that
-fails or is refused by then drops the card, saying why. A correction never marks a report due, so
-it mails nothing.
+fails or is refused by then drops the card, saying why. A correction that changes a bill rewrites
+it, and one that changes its figures marks its report due, naming the report it replaces when one
+was sent, so the corrected report mails once every line is priced.
 
 The item's data holds the operations as plain dicts and the card's lines, so the card renders with
 no store read. The card has no fields. At most one correction waits: a further change to a record
@@ -27,6 +28,7 @@ After the write, each of those addresses is greeted in its own chat with its new
 from common import account, corrections, texts
 from common.access import DELEGATE, OWNER, User
 from common.corrections import Plan
+from common.dates import stamp_day
 from common.fields import InvalidValue, UnknownField, UnknownTarget
 from common.flows import (
     AWAITING,
@@ -164,6 +166,13 @@ def _refresh_tags(engine, user, after):
             engine.store.set_message_reading(user.email, message["at"], tag)
 
 
+def _mark_reports(engine, before, after):
+    """Marks for its report each bill whose figures the correction changed."""
+    for apartment_id, bill in corrections.changed_bills(before, after, corrections.bill_figures):
+        sent = bill["report_sent_at"]
+        engine.report_due(apartment_id, bill["created"], None if sent is None else stamp_day(sent))
+
+
 def waiting_items(engine, before, after) -> list[tuple[str, dict]]:
     """(address, item) of each item waiting on an address that leaves or joins the account."""
     lost, gained = corrections.lost_and_gained(before, after)
@@ -214,6 +223,7 @@ def _confirm(engine, user, item) -> list[Reply]:
         return drop(engine, user, item, [Reply(texts.delegate_address_changed())])
     except TooLarge:
         return drop(engine, user, item, [Reply(texts.correction_too_large(writes.size()))])
+    _mark_reports(engine, before, planned.after)
     drop_tags(engine, user, cleared)
     greet_moved(engine, user, before, planned.after)
     _refresh_tags(engine, user, planned.after)

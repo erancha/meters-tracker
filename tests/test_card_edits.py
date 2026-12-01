@@ -27,8 +27,8 @@ SERIAL = "W-1250"
 OPENED = "2026-10-01"
 
 
-def _meter(kit, readings, **period):
-    apartment = kit.apartment(**{"start": OPENED, **period})
+def _meter(kit, readings):
+    apartment = kit.apartment()
     kit.meter(apartment, SERIAL, "water", readings)
     return apartment
 
@@ -51,113 +51,61 @@ def _on_apartment(kit):
     _say(kit, edit("property", "הגפן 7"))
 
 
-def _on_period(kit):
+def _on_hint(kit):
     _on_apartment(kit)
     _say(kit, edit("apartment", "עורף"))
 
 
 def _on_link(kit):
-    _on_period(kit)
-    kit.choose("start_today")
+    _on_hint(kit)
+    kit.choose("hint_2")
 
 
 def _on_unreadable(kit):
-    _meter(kit, [reading(OPENED, 1000, opens=OPENED)])
+    _meter(kit, [reading(OPENED, 1000)])
     kit.send_photo(water(None, unreadable=True))
 
 
 def _on_reading(kit):
-    _meter(kit, [reading(OPENED, 1000, opens=OPENED)])
+    _meter(kit, [reading(OPENED, 1000)])
     kit.send_photo(water())
 
 
 def _on_duplicate(kit):
-    _meter(kit, [reading(OPENED, 1000, opens=OPENED), reading("2026-10-29", 1100)])
+    _meter(kit, [reading(OPENED, 1000), reading("2026-10-29", 1100)])
     kit.send_photo(water())
     kit.choose("confirm")
 
 
 def _on_lower_reading(kit):
-    _meter(kit, [reading(OPENED, 1300, opens=OPENED)])
+    _meter(kit, [reading(OPENED, 1300)])
     kit.send_photo(water())
     kit.choose("confirm")
 
 
-def _closed_apartment(kit, closed_on, next_start):
-    apartment = kit.apartment(start="2026-08-01", closed_on=closed_on)
-    kit.period(apartment, next_start)
-    kit.meter(
-        apartment,
-        SERIAL,
-        "water",
-        [
-            reading("2026-08-01", 1000, opens="2026-08-01"),
-            reading(closed_on, 1300, opens=next_start, closes="2026-08-01"),
-        ],
-    )
-
-
-def _on_swap(kit):
-    _closed_apartment(kit, "2026-10-05", "2026-10-06")
-    kit.send_photo(water(1250))
-    _say(kit, edit("date", "2026-10-01"))
-    kit.choose("confirm")
-
-
-def _on_propose_reclose(kit):
-    _closed_apartment(kit, "2026-10-25", "2026-10-26")
-    kit.send_photo(water(1350))
-    kit.choose("confirm")
-
-
-def _on_open_period(kit):
-    apartment = kit.apartment(start="2026-08-01", closed_on="2026-10-05")
-    kit.meter(apartment, SERIAL, "water", [reading("2026-08-01", 1000, opens="2026-08-01")])
+def _on_suggest_bill(kit):
+    _meter(kit, [reading("2026-08-01", 1000)])
     kit.send_photo(water())
     kit.choose("confirm")
-
-
-def _on_propose_close(kit):
-    _meter(kit, [reading("2026-09-01", 1000, opens="2026-09-01")], start="2026-09-01")
-    kit.send_photo(water())
-    kit.choose("confirm")
-
-
-def _on_change(kit):
-    kit.apartment(closed_on="2026-08-31")
-    _say(kit, IntentResult(intent="change_period", name="עורף", months=3))
 
 
 SETUPS = {
     "property": _on_property,
     "apartment": _on_apartment,
-    "period": _on_period,
+    "hint": _on_hint,
     "link": _on_link,
     "unreadable": _on_unreadable,
     "reading": _on_reading,
     "duplicate": _on_duplicate,
     "lower_reading": _on_lower_reading,
-    "swap": _on_swap,
-    "propose_reclose": _on_propose_reclose,
-    "open_period": _on_open_period,
-    "propose_close": _on_propose_close,
-    "change_period": _on_change,
+    "suggest_bill": _on_suggest_bill,
 }
-CHECK_STEPS = (
-    "duplicate",
-    "lower_reading",
-    "swap",
-    "propose_reclose",
-    "open_period",
-    "propose_close",
-)
+CHECK_STEPS = ("duplicate", "lower_reading", "suggest_bill")
 # The card each step shows after an edit of field; a step left out of a field's entry stays.
 LINK_MOVES = {
-    "property": {"property": "apartment", "period": "period", "link": "period"},
-    "apartment": {"apartment": "period", "period": "period", "link": "period"},
-    "period_start": {"period": "link"},
-    # The period question asks for a date, so a date named there answers it.
-    "date": {"period": "link"},
+    "property": {"property": "apartment"},
+    "apartment": {"apartment": "hint"},
+    "hint_months": {"hint": "link"},
 }
 LINK_EDITS = [
     ("value", "1300", 1300),
@@ -166,8 +114,7 @@ LINK_EDITS = [
     ("meter_type", "electricity", "electricity"),
     ("property", "לאונר 18", "לאונר 18"),
     ("apartment", "קדמית", "קדמית"),
-    ("period_start", "2026-11-01", "2026-11-01"),
-    ("months", "3", 3),
+    ("hint_months", "3", 3),
 ]
 READING_EDITS = [("value", "1300", 1300), ("date", "2026-10-20", "2026-10-20")]
 
@@ -180,7 +127,7 @@ def _start(step):
 
 
 def _link_cases():
-    for step in ("property", "apartment", "period", "link"):
+    for step in ("property", "apartment", "hint", "link"):
         for field, raw, expected in LINK_EDITS:
             yield step, field, raw, expected, LINK_MOVES.get(field, {}).get(step, step)
 
@@ -219,54 +166,10 @@ def test_a_serial_on_any_step_of_the_reading_flow_moves_the_photo(env, ddb, step
     assert kit.store.meter(ACCOUNT, "W-9") is None
 
 
-@pytest.mark.parametrize(
-    "field, raw, shown",
-    [("period_start", "2026-09-15", "15/09/2026"), ("months", "5", "ל־5 חודשים")],
-)
-def test_edit_on_the_change_card(env, ddb, field, raw, shown):
-    kit = _start("change_period")
-    card = _say(kit, edit(field, raw)).snapshot.card
-    assert card["kind"] == "change_period"
-    assert shown in card_text(card)
-
-
-def test_moving_an_open_periods_start_lists_the_readings_it_moves(env, ddb):
-    kit = Kit()
-    apartment = kit.apartment()
-    kit.meter(apartment, SERIAL, "water", [reading("2026-09-01", 1000, opens="2026-09-01")])
-    _say(kit, IntentResult(intent="change_period", name="עורף", months=3))
-    assert "1,000" not in card_text(kit.card())
-    _say(kit, IntentResult(intent="reject"))
-    moved = IntentResult(intent="change_period", name="עורף", date="2026-09-15", months=3)
-    card = _say(kit, moved).snapshot.card
-    assert "1,000" in card_text(card)
-    kit.choose("confirm")
-    assert kit.readings(SERIAL)[0]["opens_period"] == "2026-09-15"
-    assert [(p["start"], p["months"]) for p in kit.periods(apartment)] == [("2026-09-15", 3)]
-
-
-def test_a_close_card_edit_to_a_closing_value_is_left_unapplied_and_the_card_repeats(env, ddb):
-    kit = Kit()
-    apartment = kit.apartment()
-    kit.meter(
-        apartment,
-        SERIAL,
-        "water",
-        [reading("2026-09-01", 1000, opens="2026-09-01"), reading("2026-10-20", 1100)],
-    )
-    _say(kit, IntentResult(intent="close_period", name="עורף"))
-    card = kit.card()
-    assert card["kind"] == "close"
-    result = _say(kit, edit("value", "1150"))
-    assert [r.text for r in result.replies] == [_help(card), card_text(card)]
-    assert result.snapshot.card == card
-    assert kit.readings(SERIAL)[-1]["value"] == 1100
-
-
 def test_two_number_card_offers_the_numbers_with_the_upper_as_default(env, ddb):
     kit = Kit()
-    apartment = kit.apartment(start=OPENED)
-    kit.meter(apartment, "E-392", "electricity", [reading(OPENED, 392000, opens=OPENED)])
+    apartment = kit.apartment()
+    kit.meter(apartment, "E-392", "electricity", [reading(OPENED, 392000)])
     card = kit.send_photo(electricity(top=392691, bottom=392693)).snapshot.card
     assert options(card) == ["top", "bottom"]
     assert card["default"] == "top"
@@ -274,8 +177,8 @@ def test_two_number_card_offers_the_numbers_with_the_upper_as_default(env, ddb):
 
 def test_pressing_a_display_number_saves_it(env, ddb):
     kit = Kit()
-    apartment = kit.apartment(start=OPENED)
-    kit.meter(apartment, "E-392", "electricity", [reading(OPENED, 392000, opens=OPENED)])
+    apartment = kit.apartment()
+    kit.meter(apartment, "E-392", "electricity", [reading(OPENED, 392000)])
     kit.send_photo(electricity(top=392691, bottom=392693))
     assert kit.choose("bottom").snapshot.card is None
     assert kit.readings("E-392")[-1]["value"] == 392693
@@ -284,8 +187,8 @@ def test_pressing_a_display_number_saves_it(env, ddb):
 
 def test_equal_display_numbers_get_a_one_number_card(env, ddb):
     kit = Kit()
-    apartment = kit.apartment(start=OPENED)
-    kit.meter(apartment, "E-392", "electricity", [reading(OPENED, 392000, opens=OPENED)])
+    apartment = kit.apartment()
+    kit.meter(apartment, "E-392", "electricity", [reading(OPENED, 392000)])
     card = kit.send_photo(electricity(top=392691, bottom=392691)).snapshot.card
     assert options(card) == ["confirm"]
     assert card["default"] == "confirm"
@@ -308,8 +211,8 @@ def test_meter_type_edit_changes_the_card(env, ddb):
 
 def test_meter_type_edit_finds_the_meter_it_replaces(env, ddb):
     kit = Kit()
-    apartment = kit.apartment(start=OPENED)
-    kit.meter(apartment, "E-1", "electricity", [reading(OPENED, 500, opens=OPENED)])
+    apartment = kit.apartment()
+    kit.meter(apartment, "E-1", "electricity", [reading(OPENED, 500)])
     kit.send_photo(water())
     _say(kit, edits(("property", "הגפן 7"), ("apartment", "עורף")))
     assert kit.card()["kind"] == "link"
@@ -322,7 +225,7 @@ def test_one_message_may_change_several_fields(env, ddb):
     kit = Kit()
     _on_property(kit)
     card = _say(kit, edits(("property", "הגפן 7"), ("apartment", "עורף"))).snapshot.card
-    assert card["kind"] == "period"
+    assert card["kind"] == "hint"
 
 
 @pytest.mark.parametrize("reverse", [False, True])
@@ -330,12 +233,12 @@ def test_one_message_may_change_several_fields(env, ddb):
     "changes, expected",
     [
         (
-            [("period_start", "2026-09-01"), ("months", "3"), ("apartment", "קדמית")],
-            {"apartment": "קדמית", "period_start": "2026-09-01", "months": 3},
+            [("date", "2026-10-20"), ("hint_months", "3"), ("apartment", "קדמית")],
+            {"apartment": "קדמית", "date": "2026-10-20", "hint_months": 3},
         ),
         (
-            [("date", "2026-10-20"), ("period_start", "2026-10-10")],
-            {"date": "2026-10-10", "period_start": "2026-10-10"},
+            [("value", "1300"), ("serial", "W-9")],
+            {"value": 1300, "serial": "W-9"},
         ),
     ],
 )
@@ -352,73 +255,38 @@ def test_an_apartment_named_before_its_property_is_kept(env, ddb):
     kit = Kit()
     _on_property(kit)
     assert _say(kit, edit("apartment", "עורף")).snapshot.card["kind"] == "property"
-    assert _say(kit, edit("property", "הגפן 7")).snapshot.card["kind"] == "period"
+    assert _say(kit, edit("property", "הגפן 7")).snapshot.card["kind"] == "hint"
 
 
-def test_a_start_and_a_length_typed_before_the_apartment_are_kept(env, ddb):
+def test_a_hint_typed_before_the_apartment_is_kept(env, ddb):
     kit = Kit()
     _on_property(kit)
-    _say(kit, edits(("period_start", "2026-09-01"), ("months", "3")))
+    _say(kit, edit("hint_months", "3"))
     assert kit.card()["kind"] == "property"
     _say(kit, edits(("property", "הגפן 7"), ("apartment", "עורף")))
     assert kit.card()["kind"] == "link"
-    assert "קריאת פתיחה לתקופה מ־01/09/2026 ל־3 חודשים" in card_text(kit.card())
+    assert texts.hint_line(3) in kit.card()["lines"]
 
 
-def test_correcting_the_apartment_returns_a_reading_dated_at_the_old_start_to_its_photo(env, ddb):
+def test_an_existing_apartments_hint_is_no_field_of_the_card(env, ddb):
     kit = Kit()
-    _on_period(kit)
-    _say(kit, edit("period_start", "2026-09-01"))
-    assert kit.form()["date"] == "2026-09-01"
-    _say(kit, edit("apartment", "קדמית"))
-    assert (kit.card()["kind"], kit.form()["date"]) == ("period", "2026-10-29")
-
-
-def test_joining_an_open_period_keeps_the_date_of_the_photo(env, ddb):
-    kit = Kit()
-    kit.apartment(start="2026-08-01", months=6)
-    kit.send_photo(water())
-    _say(
-        kit,
-        edits(("property", "הגפן 7"), ("apartment", "עורף"), ("period_start", "2026-09-01")),
-    )
-    assert kit.card()["kind"] == "link"
-    assert kit.form()["date"] == "2026-10-29"
-    kit.choose("confirm")
-    [saved] = kit.readings(SERIAL)
-    assert (saved["date"], saved["opens_period"]) == ("2026-10-29", "2026-08-01")
-
-
-def test_a_serial_linked_meanwhile_returns_the_reading_to_the_date_of_the_photo(env, ddb):
-    kit = Kit()
-    _on_period(kit)
-    _say(kit, edit("period_start", "2026-09-01"))
-    assert kit.form()["date"] == "2026-09-01"
-    other = kit.apartment(name="קדמית", property_name="לאונר 18", start=OPENED)
-    kit.meter(other, SERIAL, "water", [reading(OPENED, 1000, opens=OPENED)])
-    assert kit.choose("confirm").snapshot.card["kind"] == "reading"
-    assert kit.form()["date"] == "2026-10-29"
-
-
-def test_a_period_already_open_is_no_field_of_the_card(env, ddb):
-    kit = Kit()
-    kit.apartment(start=OPENED)
+    kit.apartment()
     kit.send_photo(water())
     _say(kit, edits(("property", "הגפן 7"), ("apartment", "עורף")))
     card = kit.card()
     assert card["kind"] == "link"
-    assert "period_start" not in kit.form()
-    result = _say(kit, edit("period_start", "2026-09-01"))
+    assert "hint_months" not in kit.form()
+    result = _say(kit, edit("hint_months", "3"))
     assert [r.text for r in result.replies] == [_help(card), card_text(card)]
 
 
 def test_a_date_on_a_check_step_runs_the_checks_again_on_confirm(env, ddb):
     kit = _start("duplicate")
     _say(kit, edit("date", "2026-10-27"))
-    assert kit.choose("confirm").snapshot.card is None
+    # 1,250 on 27/10 would sit above the 1,100 saved on 29/10, which the checks now catch.
+    assert kit.choose("confirm").snapshot.card["kind"] == "above_next"
     assert [(r["date"], r["value"]) for r in kit.readings(SERIAL)] == [
         (OPENED, 1000),
-        ("2026-10-27", 1250),
         ("2026-10-29", 1100),
     ]
 
@@ -432,48 +300,43 @@ def test_a_value_on_the_lower_reading_card_runs_the_checks_again_on_confirm(env,
     assert kit.readings(SERIAL)[-1]["value"] == 1400
 
 
-def test_an_edit_after_a_reset_takes_the_reset_back(env, ddb):
-    kit = Kit()
-    _meter(
-        kit,
-        [reading("2026-09-01", 1300, opens="2026-09-01")],
-        start="2026-09-01",
-    )
+def _reset_on_suggest_bill(kit):
+    """A reading below the meter's previous one, taken as a reset, on a meter unbilled past the
+    hint, so the reset reaches the bill suggestion before the reading is saved."""
+    apartment = _meter(kit, [reading("2026-08-01", 1300)])
     kit.send_photo(water())
     kit.choose("confirm")
-    assert kit.choose("reset").snapshot.card["kind"] == "propose_close"
+    assert kit.choose("reset").snapshot.card["kind"] == "suggest_bill"
+    return apartment
+
+
+def test_an_edit_after_a_reset_takes_the_reset_back(env, ddb):
+    kit = Kit()
+    _reset_on_suggest_bill(kit)
     _say(kit, edit("value", "1400"))
-    assert kit.choose("confirm").snapshot.card["kind"] == "propose_close"
-    kit.choose("keep_open")
+    assert kit.choose("confirm").snapshot.card["kind"] == "suggest_bill"
+    kit.choose("later")
     saved = kit.readings(SERIAL)[-1]
     assert (saved["value"], saved["resets"]) == (1400, False)
 
 
-def _reset_on_propose_close(kit):
-    apartment = _meter(kit, [reading("2026-09-01", 1300, opens="2026-09-01")], start="2026-09-01")
-    kit.send_photo(water())
-    kit.choose("confirm")
-    assert kit.choose("reset").snapshot.card["kind"] == "propose_close"
-    return apartment
-
-
 def test_a_serial_of_another_meter_takes_the_reset_back(env, ddb):
     kit = Kit()
-    apartment = _reset_on_propose_close(kit)
-    kit.meter(apartment, "W-2", "water", [reading("2026-09-01", 1000, opens="2026-09-01")])
+    apartment = _reset_on_suggest_bill(kit)
+    kit.meter(apartment, "W-2", "water", [reading("2026-08-01", 1000)])
     assert _say(kit, edit("serial", "W-2")).snapshot.card["kind"] == "reading"
-    assert kit.choose("confirm").snapshot.card["kind"] == "propose_close"
-    kit.choose("keep_open")
+    assert kit.choose("confirm").snapshot.card["kind"] == "suggest_bill"
+    kit.choose("later")
     saved = kit.readings("W-2")[-1]
     assert (saved["value"], saved["resets"]) == (1250, False)
 
 
 def test_a_serial_of_an_unknown_meter_carries_no_reset_into_the_link(env, ddb):
     kit = Kit()
-    _reset_on_propose_close(kit)
+    _reset_on_suggest_bill(kit)
     assert _say(kit, edit("serial", "W-9")).snapshot.card["kind"] == "property"
     _say(kit, edits(("property", "לאונר 18"), ("apartment", "קדמית")))
-    kit.choose("start_today")
+    kit.choose("hint_2")
     kit.choose("confirm")
     [saved] = kit.readings("W-9")
     assert (saved["value"], saved["resets"]) == (1250, False)
@@ -517,11 +380,10 @@ def test_a_bare_input_fills_the_value_an_unreadable_card_lacks(env, ddb):
     [
         ("property", "property", "הגפן 7", "הגפן 7"),
         ("apartment", "apartment", "עורף", "עורף"),
-        ("period", "period_start", "2026-09-01", "2026-09-01"),
+        ("hint", "hint_months", "3", 3),
         ("link", "value", "1300", 1300),
         ("reading", "value", "1300", 1300),
         ("lower_reading", "value", "1300", 1300),
-        ("change_period", "period_start", "2026-09-15", "2026-09-15"),
     ],
 )
 def test_a_bare_input_fills_the_default_field(env, ddb, step, field, raw, expected):
@@ -632,15 +494,15 @@ def test_the_model_is_given_the_card_with_its_fields(env, ddb):
 
 
 def test_a_standby_card_is_sent_with_its_fields_and_takes_an_edit(env, ddb):
-    kit = Kit([IntentResult(intent="close_period", name="עורף")], today=date(2026, 11, 2))
+    kit = Kit([IntentResult(intent="bill", name="עורף")], today=date(2026, 11, 2))
     apartment = kit.apartment()
     kit.meter(
         apartment,
         SERIAL,
         "water",
-        [reading("2026-09-01", 1000, opens="2026-09-01"), reading("2026-10-31", 1030)],
+        [reading("2026-09-01", 1000), reading("2026-10-31", 1030)],
     )
-    kit.say("סגור")
+    kit.say("סכם את הצריכה לדירה עורף")
     assert kit.choose("confirm").snapshot.card["kind"] == "tariffs_ask"
     card = _say(kit, edits(("electricity_price", "0.5"), ("water_price", "10"))).snapshot.card
     assert card["kind"] == "tariffs"

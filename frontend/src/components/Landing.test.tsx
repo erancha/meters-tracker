@@ -29,7 +29,7 @@ describe("Landing", () => {
     expect(steps.map((step) => step.querySelector("strong")?.textContent)).toEqual([
       "מצלמים את המונה בצ'אט",
       "רואים את הצריכה והחיוב",
-      "סוגרים את תקופת החיוב",
+      "מפיקים חשבון",
     ]);
     expect(container.textContent).not.toContain("**");
   });

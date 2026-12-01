@@ -1,15 +1,14 @@
-"""The apartment's period report: both meters' closing figures, from the code the chat's summary
-uses, as a PDF emailed to the owner once the period's bill is complete.
+"""A bill's report: each of its meters' figures as the bill recorded them, as a PDF emailed to
+the owner once every meter on the bill is priced.
 
 Building blocks:
-- missing: what a period still lacks before its report is due, empty once it is
-- PeriodReport: one report's plain values
-- build: reads a due period's figures from the store
+- created_on: the day a bill was saved
+- missing: what a bill still lacks before its report is due, empty once it is
+- BillReport: one report's plain values
+- build: reads a due bill's readings and names from the store
 - render: draws the report as a one-page right-to-left PDF
 - send: mails the PDF under the apartment's fixed subject
-
-A report is due only for a closed period of an apartment with a live meter of each type, each with
-its closing reading and a price on the closing date, so every report states a whole bill.
+- send_void: mails, under the same subject, that a cancelled bill's report is void
 """
 
 from dataclasses import dataclass
@@ -17,9 +16,10 @@ from datetime import date
 from pathlib import Path
 
 from common import texts
-from common.dates import parse_iso
-from common.flows import Figures, period_figures, place
-from common.periods import PRICES, apartment_meters, period_end
+from common.billing import span
+from common.dates import parse_iso, stamp_day
+from common.flows import place
+from common.store import reading_key
 
 FONTS = Path(__file__).parent / "fonts"
 FONT = "DejaVu"
@@ -30,72 +30,83 @@ ALERT_RGB = (176, 0, 32)
 
 
 @dataclass(frozen=True)
-class PeriodReport:
+class BillReport:
     property_name: str
     apartment: str
     start: date
     end: date
-    closed_on: date
-    # (meter type, serial, figures) of each live meter, sorted by type
-    meters: list[tuple[str, str, Figures]]
+    created: date
+    # The bill's lines in its order, each with its start and end as readings
+    lines: list[dict]
     total: float
+    due: float
+    to_pay: int
     ignored: date | None
 
     def heading(self) -> list[str]:
         return texts.report_heading(
-            self.property_name, self.apartment, self.start, self.end, self.closed_on
+            self.property_name, self.apartment, self.start, self.end, self.created
         )
+
+    def notes(self) -> list[str]:
+        changed = [line["type"] for line in self.lines if line["tariff_changed"]]
+        return [texts.tariff_changed_note(meter_type) for meter_type in changed]
 
     def body(self) -> str:
         note = [] if self.ignored is None else [texts.report_ignore_note(self.ignored)]
-        return "\n".join([*note, *self.heading(), texts.report_total(self.total)])
+        sums = texts.sums_lines({"total": self.total, "due": self.due, "to_pay": self.to_pay})
+        return "\n".join([*note, *self.heading(), *self.notes(), *sums])
 
 
-def _figures(engine, user, apartment_id, period) -> list[tuple[str, str, Figures | None]]:
-    """(type, serial, figures) of each live meter of the apartment in the period, sorted by
-    type; figures is None for a meter with no reading there."""
-    meters = []
-    for meter in apartment_meters(engine.store.meters(user.account), apartment_id):
-        readings = engine.store.readings(user.account, meter["serial"])
-        figures = period_figures(engine, user, meter["type"], readings, period)
-        meters.append((meter["type"], meter["serial"], figures))
-    return sorted(meters, key=lambda m: m[0])
+def created_on(bill) -> date:
+    """The day the bill was saved, the date part of its created stamp."""
+    return parse_iso(stamp_day(bill["created"]))
 
 
-def missing(engine, user, apartment_id, period) -> list[tuple[str, str | None]]:
-    """What the period lacks before its report is due, as (gap, what it names) pairs that
-    texts.report_gap words; empty once it is due: closed, with a live meter of each type, each
-    closed by a closing reading and priced."""
-    if period["closed_on"] is None:
-        return [("open", None)]
-    meters = _figures(engine, user, apartment_id, period)
-    gaps = [("no_meter", t) for t in PRICES if t not in {m[0] for m in meters}]
-    for meter_type, serial, figures in meters:
-        if figures is None or not figures.consumption.final:
-            gaps.append(("no_closing", serial))
-        elif figures.amount is None:
-            gaps.append(("no_price", meter_type))
-    return gaps
+def missing(bill) -> list[str]:
+    """The meter types of the bill with no price on their end reading's date, each once, in the
+    bill's order; empty once its report is due."""
+    unpriced = [line["type"] for line in bill["meters"] if line["price"] is None]
+    return list(dict.fromkeys(unpriced))
 
 
-def build(engine, user, apartment_id, period, ignored) -> PeriodReport:
-    """The report of a period that missing found due; ignored is the ISO date of the report
-    this one replaces, or None."""
+def _reading(engine, user, serial, key) -> dict:
+    [found] = [
+        r
+        for r in engine.store.readings(user.account, serial)
+        if reading_key(r["date"], r["seq"]) == key
+    ]
+    return found
+
+
+def build(engine, user, apartment_id, bill, ignored) -> BillReport:
+    """The report of a bill that missing found due; ignored is the ISO date of the report this
+    one replaces, or None."""
     apartment, prop = place(engine, user, apartment_id)
-    meters = _figures(engine, user, apartment_id, period)
-    return PeriodReport(
+    lines = [
+        {
+            **line,
+            "start": _reading(engine, user, line["serial"], line["start"]),
+            "end": _reading(engine, user, line["serial"], line["end"]),
+        }
+        for line in bill["meters"]
+    ]
+    start, end = span(bill)
+    return BillReport(
         prop["name"],
         apartment["name"],
-        parse_iso(period["start"]),
-        period_end(period),
-        parse_iso(period["closed_on"]),
-        meters,
-        round(sum(f.amount for _, _, f in meters), 2),
+        start,
+        end,
+        created_on(bill),
+        lines,
+        bill["total"],
+        bill["due"],
+        bill["to_pay"],
         None if ignored is None else parse_iso(ignored),
     )
 
 
-def render(report: PeriodReport) -> bytes:
+def render(report: BillReport) -> bytes:
     # Imported here so the requests that send no report do not pay for it on a cold start.
     from fpdf import FPDF
 
@@ -120,21 +131,42 @@ def render(report: PeriodReport) -> bytes:
     pdf.ln(LINE_HEIGHT)
     pdf.set_font(FONT, size=BODY_SIZE)
     with pdf.table(text_align="RIGHT") as table:
-        for row in texts.report_table(report.meters):
+        for row in texts.report_table(report.lines):
             cells = table.row()
             # The first column reads first, so in a right-to-left table it is drawn last.
             for cell in reversed(row):
                 cells.cell(cell)
     pdf.ln(LINE_HEIGHT)
-    line(texts.report_total(report.total), "B", TITLE_SIZE)
+    for note in report.notes():
+        line(note)
+    line(texts.report_total(report.total), "B")
+    if report.due != report.total:
+        line(texts.report_after_prepaid(report.due))
+    if report.to_pay != report.due:
+        exact = texts.report_exact(report.due)
+        pdf.set_font(FONT, size=BODY_SIZE)
+        right, middle = pdf.w - pdf.r_margin, pdf.get_y() + LINE_HEIGHT / 2
+        pdf.line(right - pdf.get_string_width(exact), middle, right, middle)
+        line(exact)
+    line(texts.report_to_pay(report.to_pay), "B", TITLE_SIZE)
     return bytes(pdf.output())
 
 
-def send(report: PeriodReport, mailer, recipient):
+def send(report: BillReport, mailer, recipient):
     mailer.send(
         recipient,
         texts.report_subject(report.property_name, report.apartment),
         report.body(),
         render(report),
-        f"meters-{report.closed_on.isoformat()}.pdf",
+        f"meters-{report.end.isoformat()}.pdf",
+    )
+
+
+def send_void(mailer, recipient, property_name, apartment, bill):
+    mailer.send_text(
+        recipient,
+        texts.report_subject(property_name, apartment),
+        texts.bill_void_email(
+            property_name, apartment, *span(bill), created_on(bill), bill["to_pay"]
+        ),
     )

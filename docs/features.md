@@ -3,14 +3,14 @@
 This document details, surface by surface, what a user of the browser app sees and does: the
 product the [README](../README.md) overview lists. How the app is built is in
 [Design patterns](design-patterns.md#the-browser-app-renders-the-servers-snapshot); the flow
-behind each reply is in [The conversation engine](conversation.md), its reading and period rules
+behind each reply is in [The conversation engine](conversation.md), its reading and bill rules
 in [Domain rules](domain-rules.md). Every screen is in Hebrew, right to left, and follows the
 app inside the phone of the [demo](demo/demo.html).
 
 **Contents:** [Landing page](#landing-page) · [Chat](#chat) · [Cards](#cards) ·
 [Corrections](#corrections) · [Photos](#photos) · [Tariffs](#tariffs) · [Delegates](#delegates) ·
 [Admin](#admin) · [Day panel](#day-panel) · [Report email](#report-email) ·
-[Account menu](#account-menu)
+[Reminder email](#reminder-email) · [Account menu](#account-menu)
 
 ## Landing page
 
@@ -32,12 +32,13 @@ leaves the address bar once shown, so a reload lands on the landing page.
 ## Chat
 
 - The thread shows the history, oldest first: the user's texts and photos on one side, the
-  app's replies on the other. Each of the user's texts and photos shows its date and time to the
-  minute, in Israel time. The thread opens at its bottom and keeps its bottom in view as it
-  grows, so the latest reply and the thinking line sit just above the composer.
+  app's replies on the other. Every message, the user's and the app's, shows its date and time
+  to the minute, in Israel time, just below its bubble on the bubble's own side. The thread
+  opens at its bottom and keeps its bottom in view as it grows, so the latest reply and the
+  thinking line sit just above the composer.
 - A new account's thread opens with a welcome that says to start with a meter photo. A
   delegate's first visit names the owner's address, says the delegate works in that account,
-  and that period reports go to that address.
+  and that bill reports go to that address.
 - At the bottom, the composer holds the camera button, the draft and the send button. Send is
   disabled only while the draft is empty. A typed reply is sent even while the card awaiting
   an answer offers a confirm button; the server reads it with that card as context.
@@ -61,9 +62,10 @@ leaves the address bar once shown, so a reload lands on the landing page.
   beside it.
 - A reading card for a two-number display has only the two numbers as buttons: the marked one,
   the upper at first, is primary, and pressing either saves the reading with that number.
-- Each question card highlights the answer it expects: closing the period on a reading near the
-  period's end, closing again on a reading just after a close, and "misread" on a reading lower
-  than the one before. A card whose options are even, such as the period start, highlights none.
+- Each question card highlights the answer it expects: making a bill on a reading of a meter
+  unbilled past its apartment's hint, "misread" on a reading lower than the one before, and the
+  usual number of months on a new apartment's hint question. A card whose options are even, such
+  as which reading a bill ends at, highlights none.
 - A reading far above what the meter's history makes plausible gets a card naming the daily
   consumption and the meter's usual figure before it is saved; confirm saves it, a typed value
   corrects it. A value typed that is the meter's own serial is answered as the serial, and the
@@ -71,13 +73,23 @@ leaves the address bar once shown, so a reload lands on the landing page.
 - The new-meter questions offer each existing property and apartment as a button. A typed name
   that is a prefix of an existing one, or two letters or fewer from it, gets a card asking which
   was meant, with the existing name highlighted and a button for a new one by the typed name.
-- The new-meter summary shows the reading's date once when it is the period's start. A reading
-  dated after the end of the period it would open gets no confirm button: the card asks for its
-  date. One dated inside a closed period says that a later reading inside it adds the meter to
-  that period.
-- The close card offers only confirm. "The apartment is empty", typed, closes without a next
-  period. A close chosen on a reading's card that waited for another meter's photo closes once
-  that photo is confirmed, with no card.
+- A bill is asked for in a sentence ("סכם את הצריכה לדירה קדמית", "חשבון מים בלבד לדירה
+  קדמית"). Its card lists each meter's start and end readings, units, price and amount, the
+  total, and the meters left out with the reason; "אישור" saves it. "בלי חשמל" or a date typed on
+  the card changes it first. A meter with no newer reading asks for one, and a photo sent then
+  brings the bill back once its reading is saved.
+- "בטל את החשבון האחרון לדירה קדמית" shows the apartment's latest bill with confirm. "הדירה
+  ריקה" marks the apartment vacant at once.
+- "עדכן ושלח שוב את החשבון האחרון לקדמית", or with "רק מים", shows what the current tariffs and
+  prepaid amounts change in the latest bill; confirming saves it and emails the corrected report.
+  "התשלום מראש לחשמל בקדמית הוא 300" changes an apartment's monthly prepaid amount, one type or
+  both in one message, through the usual correction card.
+- "הצג את כל הקריאות", or "...של עורפית בלאונר 18" or "קריאות המים של קדמית", lists the
+  apartments those words name, each meter of them and its readings newest first, marking the
+  readings that start or end a bill, a reset and a late reading; no card, nothing changes.
+- A request whose apartment the app cannot tell, unknown or shared by two properties, asks
+  "לאיזו דירה הכוונה?" with a button per apartment; tapping one, or writing its name, completes
+  the request.
 - Only the card the server is waiting on has working buttons. It has an accent border and the
   tag `ממתין לתשובה`, so the next message's target is plain without counting. The latest card of
   each item queued behind it is dashed and faded, tagged `בתור`, with no buttons. An answered card
@@ -98,11 +110,11 @@ leaves the address bar once shown, so a reload lands on the landing page.
   card on screen: "הקריאה הקודמת היא 843", "מספר המונה היה 2721058, לא 2721056", "דירה 3 נמצאת
   בלאונר 18". No field picker appears.
 - A correction shows a card titled `תיקון נתונים שמורים`, ahead of any waiting card. Its lines name
-  each changed field (`... · הקריאה: 843 במקום 820`), each record it removes or reopens, warnings
-  such as a reading lower than the one before it, and every period whose consumption or charge
-  changes, with the new figures beside the old. "אישור" saves it; "בטל" leaves everything as
-  it was. Another value typed instead ("לא, 845") replaces the card. A correction the app refuses
-  shows no card, only the reason and what to do instead.
+  each changed field (`... · הקריאה: 843 במקום 820`), each record it removes, warnings such as a
+  reading lower than the one before it, and every bill line or unbilled stretch whose consumption
+  or charge changes, with the new figures beside the old. "אישור" saves it; "בטל" leaves
+  everything as it was. Another value typed instead ("לא, 845") replaces the card. A correction
+  the app refuses shows no card, only the reason and what to do instead.
 - A correction that leaves out its new value ("הקריאה הקודמת לא נכונה") shows a question card
   naming the value on record and how to write the new one; the typed answer fills that field and
   shows the correction card. A typed correction on a card that lacks its value asks the same
@@ -129,8 +141,8 @@ leaves the address bar once shown, so a reload lands on the landing page.
   previous statement. A card shows the prices, that they include VAT, and the date they apply
   from; "אישור ושמירה" saves them. A typed price or date on the card changes it first.
 - A statement whose prices exclude VAT asks for the prices typed.
-- Closing a period with no prices on record asks for them; once saved, the reply shows what each
-  such period costs.
+- A bill saved with no price on record asks for prices, in a card without buttons that waits
+  behind any other card; once saved, the reply shows what each such bill line costs.
 
 ## Delegates
 
@@ -206,21 +218,31 @@ row on common phone widths.
 
 ## Report email
 
-- Once a period is closed and both its meters are read and priced, the owner gets one email with
-  a PDF of the apartment's period attached. When the tariff is missing at the close, saving it
-  sends the email. Readings during the period send nothing.
-- The chat says what happened to the report in the same turn, in a line naming the period as
-  `<property> / <apartment>` and its start date: that it was emailed and to which address, what
-  the bill still lacks (a meter, a closing reading, a price), or that sending failed. A failure
-  shows in the owner's chat too when a delegate's answer caused it, and the report goes out on
-  the first chat load of a later day. Writing that the address is now verified, or asking for the
-  report again, sends every failed report in that turn; the chat names the address instead when
-  it is still unverified, and says so when no report is waiting.
-- Every report of one apartment has the subject `[<property> / <apartment>] קריאות מונים`, so
-  Gmail groups them into one conversation; the date and the total are in the body.
-- The PDF shows the property, the apartment, the period and its closing date, then a table
-  with a column per meter: opening reading, closing reading, units, price and cost, and a total.
-- After a re-close, the body and the top of the PDF name the date of the report to ignore.
+- Once every meter on a bill has a price, the owner gets one email with a PDF of the bill
+  attached. When a price is missing at the save, saving the tariff sends the email. Readings send
+  nothing.
+- The chat says what happened to the report in the same turn, in a line naming the bill as
+  `<property> / <apartment>` and its dates: that it was emailed and to which address, which
+  prices it still lacks, or that sending failed. A failure shows in the owner's chat too when a
+  delegate's answer caused it, and the report goes out on the first chat load of a later day.
+  Writing that the address is now verified, or asking for the report again, sends every failed
+  report in that turn; the chat names the address instead when it is still unverified, and says
+  so when no report is waiting.
+- Every email about one apartment has the subject `[<property> / <apartment>] קריאות מונים`, so
+  Gmail groups them into one conversation; the dates and the total are in the body.
+- The PDF shows the property, the apartment, the bill's dates and the day it was made, then a
+  table with a column per meter: start reading, end reading, units, price and cost, a line per
+  meter whose tariff changed inside its stretch, and the total.
+- A correction that changes a bill's figures sends a corrected report, whose body and top of the
+  PDF name the date of the report to ignore. Cancelling a bill whose report was sent sends a
+  short email, under the same subject, saying the bill is void.
+
+## Reminder email
+
+On the month's last day each owner gets one email, with no attachment, listing the apartments
+not marked vacant that have gone without a reading for their hint or longer, and the meters whose
+suggested bill was declined and that are still unbilled; an owner with nothing to list gets none.
+[Workers](workers.md) has the schedule and the failure handling.
 
 ## Account menu
 

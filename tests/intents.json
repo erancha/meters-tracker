@@ -1,7 +1,7 @@
 [
   {
-    "message": "1/9/2026",
-    "card": "period",
+    "message": "3",
+    "card": "hint",
     "today": "2026-10-29",
     "intent": "edit",
     "fields": {
@@ -10,52 +10,14 @@
           "action": "set",
           "target": "card",
           "field": null,
-          "value": "2026-09-01"
-        }
-      ]
-    }
-  },
-  {
-    "message": "1/9",
-    "card": "period",
-    "today": "2026-10-29",
-    "intent": "edit",
-    "fields": {
-      "operations": [
-        {
-          "action": "set",
-          "target": "card",
-          "field": null,
-          "value": "2026-09-01"
-        }
-      ]
-    }
-  },
-  {
-    "message": "מ-1/9 לשלושה חודשים",
-    "card": "period",
-    "today": "2026-10-29",
-    "intent": "edit",
-    "fields": {
-      "operations": [
-        {
-          "action": "set",
-          "target": "card",
-          "field": "period_start",
-          "value": "2026-09-01"
-        },
-        {
-          "action": "set",
-          "target": "card",
-          "field": "months",
           "value": "3"
         }
       ]
     }
   },
   {
-    "message": "מ-1/11",
-    "card": "period",
+    "message": "כל ארבעה חודשים",
+    "card": "hint",
     "today": "2026-10-29",
     "intent": "edit",
     "fields": {
@@ -63,39 +25,48 @@
         {
           "action": "set",
           "target": "card",
-          "field": null,
-          "value": "2026-11-01"
+          "field": "hint_months",
+          "value": "4"
         }
       ]
     }
   },
   {
-    "message": "תחילת חודש",
-    "card": "period",
+    "message": "פעם בחודש",
+    "card": "hint",
     "today": "2026-10-29",
     "intent": "choose_option",
     "fields": {
-      "name": "01/11 (תחילת חודש)"
+      "name": "כל חודש"
     }
   },
   {
-    "message": "היום",
-    "card": "period",
+    "message": "חודשיים",
+    "card": "hint",
     "today": "2026-10-29",
     "intent": "choose_option",
     "fields": {
-      "name": "29/10 (היום)"
+      "name": "כל חודשיים"
+    }
+  },
+  {
+    "message": "כל שלושה חודשים",
+    "card": "hint",
+    "today": "2026-10-29",
+    "intent": "choose_option",
+    "fields": {
+      "name": "כל 3 חודשים"
     }
   },
   {
     "message": "מה זה?",
-    "card": "period",
+    "card": "hint",
     "today": "2026-10-29",
     "intent": "explain"
   },
   {
     "message": "קדמית",
-    "card": "period_typo",
+    "card": "hint_typo",
     "today": "2026-10-29",
     "intent": "edit",
     "fields": {
@@ -418,18 +389,21 @@
     "intent": "reject"
   },
   {
-    "message": "הדירה ריקה",
-    "card": "propose_close",
-    "today": "2026-10-29",
-    "intent": "vacate"
-  },
-  {
-    "message": "לא לסגור",
-    "card": "propose_close",
+    "message": "לא עכשיו",
+    "card": "suggest_bill",
     "today": "2026-10-29",
     "intent": "choose_option",
     "fields": {
-      "name": "קריאה רגילה, בלי סגירה"
+      "name": "לא עכשיו"
+    }
+  },
+  {
+    "message": "כן, תפיק חשבון",
+    "card": "suggest_bill",
+    "today": "2026-10-29",
+    "intent": "choose_option",
+    "fields": {
+      "name": "להפיק חשבון"
     }
   },
   {
@@ -545,109 +519,18 @@
     }
   },
   {
-    "message": "סגור את התקופה של קדמית",
-    "card": null,
-    "today": "2026-10-29",
-    "intent": "close_period",
-    "apartments": [
-      "דירה קדמית",
-      "עורף"
-    ],
-    "fields": {
-      "name": "דירה קדמית"
-    }
-  },
-  {
     "message": "הדירה ריקה",
     "card": null,
     "today": "2026-10-29",
-    "intent": "vacate",
+    "intent": "vacant",
     "apartments": [
       "דירה קדמית",
       "עורף"
     ]
-  },
-  {
-    "message": "הדירה ריקה",
-    "card": "close",
-    "today": "2026-11-15",
-    "intent": "vacate"
-  },
-  {
-    "message": "השוכר החדש מ-15/3",
-    "card": null,
-    "today": "2026-03-10",
-    "intent": "change_period",
-    "fields": {
-      "date": "2026-03-15"
-    },
-    "apartments": [
-      "דירה קדמית",
-      "עורף"
-    ]
-  },
-  {
-    "message": "התקופה של קדמית תהיה 3 חודשים",
-    "card": null,
-    "today": "2026-10-29",
-    "intent": "change_period",
-    "fields": {
-      "months": 3,
-      "name": "דירה קדמית"
-    },
-    "apartments": [
-      "דירה קדמית",
-      "עורף"
-    ]
-  },
-  {
-    "message": "סגור את התקופה של מרתף",
-    "card": null,
-    "today": "2026-10-29",
-    "intent": "close_period",
-    "fields": {
-      "name": "מרתף"
-    },
-    "apartments": [
-      "דירה קדמית",
-      "עורף"
-    ]
-  },
-  {
-    "message": "מ-15/9",
-    "card": "change_period",
-    "today": "2026-10-29",
-    "intent": "edit",
-    "fields": {
-      "operations": [
-        {
-          "action": "set",
-          "target": "card",
-          "field": "period_start",
-          "value": "2026-09-15"
-        }
-      ]
-    }
-  },
-  {
-    "message": "לשלושה חודשים",
-    "card": "change_period",
-    "today": "2026-10-29",
-    "intent": "edit",
-    "fields": {
-      "operations": [
-        {
-          "action": "set",
-          "target": "card",
-          "field": "months",
-          "value": "3"
-        }
-      ]
-    }
   },
   {
     "message": "התאריך הוא 1/9",
-    "card": "period",
+    "card": "hint",
     "today": "2026-10-29",
     "intent": "edit",
     "fields": {
@@ -655,7 +538,7 @@
         {
           "action": "set",
           "target": "card",
-          "field": "period_start",
+          "field": "date",
           "value": "2026-09-01"
         }
       ]
@@ -697,7 +580,7 @@
   },
   {
     "message": "הקריאה היא 37938",
-    "card": "period",
+    "card": "hint",
     "today": "2026-10-29",
     "intent": "edit",
     "fields": {
@@ -765,7 +648,7 @@
   },
   {
     "message": "התאריך הוא 27/10",
-    "card": "swap",
+    "card": "duplicate",
     "today": "2026-10-29",
     "intent": "edit",
     "fields": {
@@ -781,8 +664,25 @@
     "records": "story"
   },
   {
+    "message": "התמונה הקודמת היתה מה-15/10/2026",
+    "card": "duplicate",
+    "today": "2026-10-29",
+    "intent": "edit",
+    "fields": {
+      "operations": [
+        {
+          "action": "set",
+          "target": "reading|2721058|2026-10-29#2026-10-29T09:00:00",
+          "field": "date",
+          "value": "2026-10-15"
+        }
+      ]
+    },
+    "records": "story"
+  },
+  {
     "message": "הקריאה היא 39310",
-    "card": "propose_reclose",
+    "card": "lower_reading",
     "today": "2026-10-29",
     "intent": "edit",
     "fields": {
@@ -798,25 +698,8 @@
     "records": "story"
   },
   {
-    "message": "התאריך הוא 14/11",
-    "card": "open_period",
-    "today": "2026-11-16",
-    "intent": "edit",
-    "fields": {
-      "operations": [
-        {
-          "action": "set",
-          "target": "card",
-          "field": "date",
-          "value": "2026-11-14"
-        }
-      ]
-    },
-    "records": "story"
-  },
-  {
     "message": "הקריאה היא 39275",
-    "card": "propose_close",
+    "card": "suggest_bill",
     "today": "2026-10-29",
     "intent": "edit",
     "fields": {
@@ -866,7 +749,7 @@
     "records": "story"
   },
   {
-    "message": "לשלושה חודשים",
+    "message": "חשבון כל שלושה חודשים",
     "card": "link",
     "today": "2026-10-29",
     "intent": "edit",
@@ -875,28 +758,12 @@
         {
           "action": "set",
           "target": "card",
-          "field": "months",
+          "field": "hint_months",
           "value": "3"
         }
       ]
     },
     "records": "story"
-  },
-  {
-    "message": "קריאת הסגירה היא 39510",
-    "card": "close",
-    "today": "2026-10-29",
-    "intent": "edit",
-    "fields": {
-      "operations": [
-        {
-          "action": "set",
-          "target": "reading|2721058|2026-11-15#2026-11-15T09:00:00",
-          "field": "value",
-          "value": "39510"
-        }
-      ]
-    }
   },
   {
     "message": "בכרטיס של המים הקריאה היא 1310",
@@ -1262,7 +1129,7 @@
     "records": "story"
   },
   {
-    "message": "התקופות של עורף הן של 3 חודשים",
+    "message": "את החשבונות של עורף מפיקים כל 3 חודשים",
     "card": null,
     "today": "2026-10-29",
     "intent": "edit",
@@ -1271,59 +1138,8 @@
         {
           "action": "set",
           "target": "apartment|a2",
-          "field": "months",
+          "field": "hint_months",
           "value": "3"
-        }
-      ]
-    },
-    "records": "story"
-  },
-  {
-    "message": "התקופה הראשונה של דירה קדמית התחילה ב-28/8",
-    "card": null,
-    "today": "2026-10-29",
-    "intent": "edit",
-    "fields": {
-      "operations": [
-        {
-          "action": "set",
-          "target": "period|a1|2026-09-01",
-          "field": "start",
-          "value": "2026-08-28"
-        }
-      ]
-    },
-    "records": "story"
-  },
-  {
-    "message": "סגרתי בטעות את התקופה הראשונה של דירה קדמית",
-    "card": null,
-    "today": "2026-10-29",
-    "intent": "edit",
-    "fields": {
-      "operations": [
-        {
-          "action": "set",
-          "target": "period|a1|2026-09-01",
-          "field": "closed_on",
-          "value": null
-        }
-      ]
-    },
-    "records": "story"
-  },
-  {
-    "message": "התקופה הראשונה של דירה קדמית צריכה להיסגר בקריאת המים 1270",
-    "card": null,
-    "today": "2026-10-29",
-    "intent": "edit",
-    "fields": {
-      "operations": [
-        {
-          "action": "set",
-          "target": "period|a1|2026-09-01",
-          "field": "closing",
-          "value": "4410273|2026-10-25#2026-10-25T09:00:00"
         }
       ]
     },
@@ -1614,5 +1430,420 @@
     "card": "reading",
     "today": "2026-10-29",
     "intent": "resend_reports"
+  },
+  {
+    "message": "סכם את הצריכה לדירה קדמית",
+    "card": null,
+    "today": "2026-10-29",
+    "intent": "bill",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "דירה קדמית",
+      "meter_types": null,
+      "start_date": null,
+      "end_date": null,
+      "months_back": null
+    }
+  },
+  {
+    "message": "סכם את הצריכה לדירה קדמית בחודשים האחרונים",
+    "card": null,
+    "today": "2026-10-29",
+    "intent": "bill",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "דירה קדמית",
+      "months_back": null,
+      "start_date": null,
+      "end_date": null,
+      "relative_span": true
+    }
+  },
+  {
+    "message": "סכם את הצריכה לעורף בשלושת החודשים האחרונים",
+    "card": null,
+    "today": "2026-10-29",
+    "intent": "bill",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "עורף",
+      "months_back": 3,
+      "relative_span": true
+    }
+  },
+  {
+    "message": "סכם את הצריכה לדירה קדמית בין 15/9/2026 ל־1/11/2026",
+    "card": null,
+    "today": "2026-11-04",
+    "intent": "bill",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "דירה קדמית",
+      "start_date": "2026-09-15",
+      "end_date": "2026-11-01",
+      "months_back": null
+    }
+  },
+  {
+    "message": "חשבון מים בלבד לדירה קדמית",
+    "card": null,
+    "today": "2026-10-29",
+    "intent": "bill",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "דירה קדמית",
+      "meter_types": [
+        "water"
+      ]
+    }
+  },
+  {
+    "message": "בלי חשמל",
+    "card": "bill",
+    "today": "2026-10-29",
+    "intent": "bill",
+    "fields": {
+      "meter_types": [
+        "water"
+      ]
+    }
+  },
+  {
+    "message": "מים עד 1/10",
+    "card": "bill",
+    "today": "2026-10-29",
+    "intent": "bill",
+    "fields": {
+      "meter_types": [
+        "water"
+      ],
+      "end_date": "2026-10-01"
+    }
+  },
+  {
+    "message": "בטל את החשבון האחרון לדירה קדמית",
+    "card": null,
+    "today": "2026-11-30",
+    "intent": "cancel_bill",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "דירה קדמית"
+    }
+  },
+  {
+    "message": "החשבון של עורף יצא שגוי, תבטל אותו",
+    "card": null,
+    "today": "2026-11-30",
+    "intent": "cancel_bill",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "עורף"
+    }
+  },
+  {
+    "message": "בטל",
+    "card": "bill",
+    "today": "2026-10-29",
+    "intent": "reject"
+  },
+  {
+    "message": "עד 1/10",
+    "card": "bill",
+    "today": "2026-10-29",
+    "intent": "edit",
+    "fields": {
+      "operations": [
+        {
+          "action": "set",
+          "target": "card",
+          "field": "date",
+          "value": "2026-10-01"
+        }
+      ]
+    }
+  },
+  {
+    "message": "הדירה עורף ריקה",
+    "card": null,
+    "today": "2026-10-29",
+    "intent": "vacant",
+    "fields": {
+      "name": "עורף"
+    },
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ]
+  },
+  {
+    "message": "אין כרגע שוכר בקדמית",
+    "card": null,
+    "today": "2026-10-29",
+    "intent": "vacant",
+    "fields": {
+      "name": "דירה קדמית"
+    },
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ]
+  },
+  {
+    "message": "התשלום מראש לחשמל בקדמית הוא 300",
+    "card": null,
+    "today": "2026-10-29",
+    "intent": "edit",
+    "fields": {
+      "operations": [
+        {
+          "action": "set",
+          "target": "apartment|a1",
+          "field": "prepaid_electricity",
+          "value": "300"
+        }
+      ]
+    },
+    "records": "story"
+  },
+  {
+    "message": "בקדמית התשלום מראש הוא 300 לחשמל ו-200 למים",
+    "card": null,
+    "today": "2026-10-29",
+    "intent": "edit",
+    "fields": {
+      "operations": [
+        {
+          "action": "set",
+          "target": "apartment|a1",
+          "field": "prepaid_electricity",
+          "value": "300"
+        },
+        {
+          "action": "set",
+          "target": "apartment|a1",
+          "field": "prepaid_water",
+          "value": "200"
+        }
+      ]
+    },
+    "records": "story"
+  },
+  {
+    "message": "אין יותר תשלום מראש למים בקדמית",
+    "card": null,
+    "today": "2026-10-29",
+    "intent": "edit",
+    "fields": {
+      "operations": [
+        {
+          "action": "set",
+          "target": "apartment|a1",
+          "field": "prepaid_water",
+          "value": "0"
+        }
+      ]
+    },
+    "records": "story"
+  },
+  {
+    "message": "עדכן ושלח שוב את החשבון האחרון לדירה עורף",
+    "card": null,
+    "today": "2026-11-30",
+    "intent": "update_bill",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "עורף",
+      "meter_types": null
+    }
+  },
+  {
+    "message": "תעדכן רק את חשבון המים של דירה קדמית",
+    "card": null,
+    "today": "2026-11-30",
+    "intent": "update_bill",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "דירה קדמית",
+      "meter_types": [
+        "water"
+      ]
+    }
+  },
+  {
+    "message": "עדכן את חשבון החשמל של עורף ושלח אותו שוב",
+    "card": null,
+    "today": "2026-11-30",
+    "intent": "update_bill",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "עורף",
+      "meter_types": [
+        "electricity"
+      ]
+    }
+  },
+  {
+    "message": "הצג את כל הקריאות",
+    "card": null,
+    "today": "2026-11-30",
+    "intent": "list_readings",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": null,
+      "meter_types": null
+    }
+  },
+  {
+    "message": "אילו קריאות יש לעורף?",
+    "card": null,
+    "today": "2026-11-30",
+    "intent": "list_readings",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "עורף",
+      "meter_types": null
+    }
+  },
+  {
+    "message": "הראה את קריאות המים של דירה קדמית",
+    "card": null,
+    "today": "2026-11-30",
+    "intent": "list_readings",
+    "apartments": [
+      "דירה קדמית",
+      "עורף"
+    ],
+    "fields": {
+      "name": "דירה קדמית",
+      "meter_types": [
+        "water"
+      ]
+    }
+  },
+  {
+    "message": "הצג את כל הקריאות בדירה קדמית לאונר 18",
+    "card": null,
+    "today": "2026-12-01",
+    "intent": "list_readings",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "fields": {
+      "name": "קדמית",
+      "meter_types": null
+    }
+  },
+  {
+    "message": "הצג את כל הקריאות בלאונר 18",
+    "card": null,
+    "today": "2026-12-01",
+    "intent": "list_readings",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "fields": {
+      "name": "לאונר 18",
+      "meter_types": null
+    }
+  },
+  {
+    "message": "רק בדירה הקדמית",
+    "card": null,
+    "today": "2026-12-01",
+    "intent": "list_readings",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "previous": {
+      "text": "הצג את כל הקריאות בלאונר 18",
+      "classified": {
+        "intent": "list_readings",
+        "name": "לאונר 18"
+      }
+    },
+    "fields": {
+      "name": "קדמית",
+      "meter_types": null
+    }
+  },
+  {
+    "message": "ובלי מים",
+    "card": null,
+    "today": "2026-12-01",
+    "intent": "list_readings",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "previous": {
+      "text": "הצג את כל הקריאות של קדמית",
+      "classified": {
+        "intent": "list_readings",
+        "name": "קדמית"
+      }
+    },
+    "fields": {
+      "name": "קדמית",
+      "meter_types": [
+        "electricity"
+      ]
+    }
+  },
+  {
+    "message": "מה המצב?",
+    "card": null,
+    "today": "2026-12-01",
+    "intent": "unknown",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "previous": {
+      "text": "הצג את כל הקריאות של קדמית",
+      "classified": {
+        "intent": "list_readings",
+        "name": "קדמית"
+      }
+    },
+    "fields": {}
   }
 ]

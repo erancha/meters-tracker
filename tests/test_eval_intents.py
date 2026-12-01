@@ -41,10 +41,10 @@ CASES = Path(__file__).resolve().parent / "intents.json"
 def _case(**overrides):
     fields = {
         "message": "1/9",
-        "card": "period",
+        "card": "hint",
         "today": date(2026, 10, 29),
-        "intent": "change_period",
-        "fields": {"date": "2026-09-01"},
+        "intent": "bill",
+        "fields": {"end_date": "2026-09-01"},
         "apartments": [],
         "records": None,
     }
@@ -101,10 +101,10 @@ def _card_line(name) -> str:
 
 def test_context_is_the_card_then_its_records_line_as_the_engine_sends_them():
     assert context(_case(card=None)) == ""
-    period = context(_case())
-    card = classify_context(CARDS["period"], FORMS["period"])
-    assert card.endswith("כפתורים: 29/10 (היום) | 01/11 (תחילת חודש)")
-    assert period == f"{card}\n{texts.RECORDS_TITLE}:\n{_card_line('period')}"
+    hint = context(_case())
+    card = classify_context(CARDS["hint"], FORMS["hint"])
+    assert card.endswith("כפתורים: כל חודש | כל חודשיים | כל 3 חודשים")
+    assert hint == f"{card}\n{texts.RECORDS_TITLE}:\n{_card_line('hint')}"
 
 
 def test_a_card_that_asked_for_a_field_names_it():
@@ -161,8 +161,16 @@ def test_the_recorded_cases_cover_corrections_and_questions(env):
     assert {"how_to", "which", "not_offered", "unknown"} <= {c.intent for c in cases}
     assert any(c.card == "correction" and c.message.startswith("לא") for c in cases)
     targets = {o["target"].partition("|")[0] for c in cases for o in c.fields.get("operations", [])}
-    assert {"card", "property", "apartment", "meter", "reading", "period", "tariff"} <= targets
+    assert {"card", "property", "apartment", "meter", "reading", "tariff"} <= targets
     assert {"delegate", "photo"} <= targets
+
+
+def test_the_recorded_cases_cover_bill_requests_and_the_bill_card(env):
+    bills = [c for c in load_cases(CASES) if c.intent == "bill"]
+    assert {"meter_types", "start_date", "end_date", "relative_span", "months_back"} <= {
+        field for c in bills for field in c.fields
+    }
+    assert any(c.card is None for c in bills) and any(c.card == "bill" for c in bills)
 
 
 def test_a_request_finds_the_apartments_its_case_lists():
@@ -203,12 +211,12 @@ def test_apartments_on_a_card_that_awaits_an_answer_are_refused(tmp_path):
 
 
 def test_only_the_listed_fields_are_compared():
-    result = IntentResult(intent="change_period", date="2026-09-01", months=2)
+    result = IntentResult(intent="bill", end_date="2026-09-01", name="עורף")
     assert mismatches(_case(), result) == []
-    wrong = IntentResult(intent="close_period", date="2026-09-02")
+    wrong = IntentResult(intent="cancel_bill", end_date="2026-09-02")
     assert mismatches(_case(), wrong) == [
-        "intent close_period, expected change_period",
-        "date 2026-09-02, expected 2026-09-01",
+        "intent cancel_bill, expected bill",
+        "end_date 2026-09-02, expected 2026-09-01",
     ]
 
 
@@ -239,7 +247,7 @@ class LookingModel(FakeModel):
 
 
 def test_evaluate_classifies_each_case_with_its_context_and_today():
-    model = DatedModel([IntentResult(intent="change_period", date="2026-09-01")])
+    model = DatedModel([IntentResult(intent="bill", end_date="2026-09-01")])
     case = _case(today=date(2026, 3, 10))
     assert list(evaluate([case], model)) == [(case, [])]
     assert model.classified == [("1/9", context(case))]
@@ -307,13 +315,13 @@ def _set(field, value):
 def test_operations_are_compared_whatever_their_order():
     case = _case(
         intent="edit",
-        fields={"operations": [_set("period_start", "2026-09-01"), _set("months", "3")]},
+        fields={"operations": [_set("date", "2026-09-01"), _set("hint_months", "3")]},
     )
     swapped = IntentResult(
-        intent="edit", operations=[_set("months", "3"), _set("period_start", "2026-09-01")]
+        intent="edit", operations=[_set("hint_months", "3"), _set("date", "2026-09-01")]
     )
     assert mismatches(case, swapped) == []
-    other = IntentResult(intent="edit", operations=[_set("months", "4")])
+    other = IntentResult(intent="edit", operations=[_set("hint_months", "4")])
     assert len(mismatches(case, other)) == 1
 
 
@@ -355,7 +363,11 @@ def _story_edit(tmp_path, operation, card=None):
             None,
             "tpye",
         ),
-        ({"action": "set", "target": "card", "field": "months", "value": "3"}, "reading", "months"),
+        (
+            {"action": "set", "target": "card", "field": "hint_months", "value": "3"},
+            "reading",
+            "hint_months",
+        ),
         (
             {
                 "action": "set",

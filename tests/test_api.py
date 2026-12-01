@@ -36,8 +36,8 @@ def event(route, body=None, key=None, email=USER_EMAIL, email_verified="true", q
 def kit(env, ddb, monkeypatch):
     kit = Kit()
     monkeypatch.setattr(api, "_model", lambda: kit.model)
-    # The handler's engine reads the real clock; pinned to the kit's day, the seeded period's end
-    # stays as far off as the tests expect, whatever the calendar date.
+    # The handler's engine reads the real clock; pinned to the kit's day, the seeded readings stay
+    # as far off as the tests expect, whatever the calendar date.
     monkeypatch.setattr(
         dates, "now", lambda: datetime.combine(kit.today, datetime.now(dates.TZ).timetz())
     )
@@ -64,12 +64,12 @@ def _stored_keys():
 
 
 def _seed_known_meter(kit):
-    apartment = kit.apartment(start="2026-10-01")
+    apartment = kit.apartment()
     kit.meter(
         apartment,
         "E-392",
         "electricity",
-        [reading("2026-10-01", 392000, opens="2026-10-01")],
+        [reading("2026-10-01", 392000)],
         display_choice=0,
     )
 
@@ -175,7 +175,7 @@ def test_choice_on_parked_item_is_409(kit):
         ACCOUNT,
         {
             "seq": "2026-10-29T08:00:00_aaaa",
-            "kind": "close_period",
+            "kind": "bill",
             "status": "parked",
             "step": "x",
             "version": 1,
@@ -320,6 +320,21 @@ def test_a_turn_failing_for_any_other_reason_reports_the_same_failure(kit, caplo
     result = api.handler(event("POST /turn", {"text": "מה המצב"}), None)
 
     _assert_message_failed(result, caplog)
+
+
+def test_a_failed_turn_logs_the_error_that_caused_it(kit, caplog):
+    def crash(*args):
+        raise RuntimeError("crash")
+
+    kit.model.classify = crash
+
+    api.handler(event("POST /turn", {"text": "מה המצב"}), None)
+
+    [failure] = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert failure.exc_info[0] is RuntimeError
+    assert str(failure.exc_info[1]) == "crash"
+    [message] = [m for m in _chat_messages() if m["failed"]]
+    assert message["at"] in failure.getMessage()
 
 
 def test_retry_answers_a_failed_photo(kit, caplog):

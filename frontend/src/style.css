@@ -52,7 +52,13 @@ body { margin: 0; background: #f6f8f9; }
 #root .msg.user { align-self: flex-start; background: var(--accent-soft); border-end-start-radius: 4px; }
 #root .msg.bot { align-self: flex-end; background: var(--card); border: 1px solid var(--hair); border-end-end-radius: 4px; }
 #root .msg.photo { padding: 0.3rem; background: var(--accent-soft); }
-#root .msg-time { margin: 0.15rem 0 0; color: var(--muted); font-size: 0.66rem; }
+/* A message's time sits just below its bubble, on the bubble's own side, as assistant chats
+   place it; the bubble keeps room under it so the next message never covers it. */
+#root .msg { position: relative; }
+#root .msg:has(> .msg-time) { margin-bottom: 0.9rem; }
+#root .msg-time { position: absolute; top: 100%; margin: 0.15rem 0 0; color: var(--muted); font-size: 0.66rem; white-space: nowrap; }
+#root .msg.user .msg-time { inset-inline-start: 0; }
+#root .msg.bot .msg-time { inset-inline-end: 0; }
 #root .msg-failed { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.2rem; color: var(--warn); font-size: 0.8rem; }
 #root .msg-failed button { font: inherit; padding: 0.1rem 0.6rem; border: 1px solid var(--accent-border); border-radius: 999px; background: var(--card); color: var(--accent); cursor: pointer; }
 #root .msg.photo .shots { display: flex; gap: 0.3rem; }

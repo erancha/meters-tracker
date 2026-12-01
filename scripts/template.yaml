@@ -1,6 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: meters-tracker - chat API, tables, file bucket, and frontend hosting.
+Description: meters-tracker - chat API, month-end reminder, tables, file bucket, and frontend
+  hosting.
 
 Parameters:
   UserPoolId:
@@ -28,8 +29,8 @@ Parameters:
 
   SesSender:
     Type: String
-    Description: Verified SES identity used as the From address of the emailed reports; passed
-      from scripts/lib/params.sh by scripts/deploy.sh
+    Description: Verified SES identity used as the From address of the emailed reports and
+      reminders; passed from scripts/lib/params.sh by scripts/deploy.sh
 
   AdminEmail:
     Type: String
@@ -59,7 +60,7 @@ Globals:
         PROPERTIES_TABLE: !Ref PropertiesTable
         APARTMENTS_TABLE: !Ref ApartmentsTable
         METERS_TABLE: !Ref MetersTable
-        PERIODS_TABLE: !Ref PeriodsTable
+        BILLS_TABLE: !Ref BillsTable
         READINGS_TABLE: !Ref ReadingsTable
         TARIFFS_TABLE: !Ref TariffsTable
         PENDING_TABLE: !Ref PendingTable
@@ -145,7 +146,7 @@ Resources:
         - AttributeName: sk
           AttributeType: S
 
-  PeriodsTable:
+  BillsTable:
     Type: AWS::DynamoDB::Table
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
@@ -341,7 +342,7 @@ Resources:
         - DynamoDBCrudPolicy:
             TableName: !Ref MetersTable
         - DynamoDBCrudPolicy:
-            TableName: !Ref PeriodsTable
+            TableName: !Ref BillsTable
         - DynamoDBCrudPolicy:
             TableName: !Ref ReadingsTable
         - DynamoDBCrudPolicy:
@@ -377,6 +378,54 @@ Resources:
             - Effect: Allow
               Action: ses:GetIdentityVerificationAttributes
               Resource: '*'
+
+  ReminderFunctionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}/ReminderFunction'
+      RetentionInDays: !Ref LogRetentionDays
+
+  # Runs daily and emails the owners only on the reminder's day of the month, which the config
+  # sets relative to the month's end, a day a fixed cron expression cannot name.
+  ReminderFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      LoggingConfig:
+        LogGroup: !Ref ReminderFunctionLogGroup
+      CodeUri: ../build/lambda.zip
+      Handler: handlers/reminder.handler
+      # A failed run has already mailed the owners before the failure; a retry would mail them
+      # again.
+      EventInvokeConfig:
+        MaximumRetryAttempts: 0
+      Environment:
+        Variables:
+          SES_SENDER: !Ref SesSender
+      Events:
+        Daily:
+          Type: ScheduleV2
+          Properties:
+            # A schedule's name is unique in a region, and the default is the same in every stack.
+            Name: !Sub '${AWS::StackName}-reminder-daily'
+            ScheduleExpression: 'cron(0 9 * * ? *)'
+            ScheduleExpressionTimezone: Asia/Jerusalem
+            Input: '{}'
+      Policies:
+        - DynamoDBReadPolicy:
+            TableName: !Ref AccessTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref PropertiesTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ApartmentsTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref MetersTable
+        - DynamoDBReadPolicy:
+            TableName: !Ref ReadingsTable
+        - Version: '2012-10-17'
+          Statement:
+            - Effect: Allow
+              Action: ses:SendRawEmail
+              Resource: !Sub 'arn:aws:ses:${AWS::Region}:${AWS::AccountId}:identity/*'
 
   FrontendBucket:
     Type: AWS::S3::Bucket

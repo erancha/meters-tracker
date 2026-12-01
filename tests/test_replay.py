@@ -1,6 +1,6 @@
 """The smoke replay behind scripts/tools/replay.sh, run against the api handler in process over moto and
 the fake model: the whole walk, a card of an unexpected kind or an error status stopping it, and
-the period start it types, which puts every day in the close window."""
+the opening date it types, which puts every day past the hint."""
 
 import sys
 from datetime import date, timedelta
@@ -21,15 +21,15 @@ from engine_kit import (
 )
 
 from common import dates
+from common.dates import add_months
 from common.model import IntentResult
-from common.periods import is_closing_candidate
 from handlers import api
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts" / "tools"))
 import replay
 from owner_story import APARTMENT, BOTTOM_OFFSET, CLOSING, OPENING, PRICES, PROPERTY, SERIAL
-from replay import Api, Unexpected, start_for, walk
+from replay import Api, Unexpected, opening_date, walk
 
 MONTHS = 2
 
@@ -59,7 +59,7 @@ def _api():
 def _queue(kit, today, *extra):
     for intent in (
         edits(("property", PROPERTY), ("apartment", APARTMENT)),
-        edit("period_start", start_for(today, MONTHS).isoformat()),
+        edit("date", opening_date(today, MONTHS).isoformat()),
         edits(
             ("electricity_price", str(PRICES["electricity"])),
             ("water_price", str(PRICES["water"])),
@@ -69,7 +69,7 @@ def _queue(kit, today, *extra):
         kit.model.queue(intent)
 
 
-def test_the_walk_reaches_a_charge_and_cancels_the_statement(kit, tmp_path, capsys):
+def test_the_walk_reaches_a_bill_and_cancels_the_statement(kit, tmp_path, capsys):
     today = dates.today()
     _queue(kit, today, IntentResult(intent="reject"))
     photos = {
@@ -79,8 +79,9 @@ def test_the_walk_reaches_a_charge_and_cancels_the_statement(kit, tmp_path, caps
     }
     walk(_api(), photos["open"], photos["close"], photos["statement"], today, MONTHS)
     out = capsys.readouterr().out
+    assert "[card] suggest_bill" in out
+    assert "1,332 קוט״ש · חשמל: אין תעריף" in out
     assert "[card] tariffs_ask" in out
-    assert "1,332 קוט״ש, חיוב 856.74 ₪" in out
     assert out.rstrip().endswith("queued: 0")
 
 
@@ -95,13 +96,12 @@ def test_an_error_status_stops_the_walk(kit):
         _api().call("POST /turn", {"bogus": 1})
 
 
-def test_the_typed_start_puts_every_day_of_a_year_in_the_close_window():
+def test_the_typed_opening_date_puts_every_day_of_a_year_past_the_hint():
     for offset in range(366):
         today = date(2026, 1, 1) + timedelta(days=offset)
-        start = start_for(today, MONTHS)
-        period = {"start": start.isoformat(), "months": MONTHS}
-        assert start < today
-        assert is_closing_candidate(period, today, 7)
+        opening = opening_date(today, MONTHS)
+        assert opening < today
+        assert add_months(opening, MONTHS) <= today
 
 
 def _main(monkeypatch, tmp_path, *extra, run=None):

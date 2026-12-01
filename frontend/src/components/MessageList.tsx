@@ -118,14 +118,12 @@ export function MessageList({
                           onChoose={i === liveIndex ? (o) => onChoose(m.card!, o) : undefined} />
               </>
             : m.text !== null && <p className="text">{m.text}</p>}
-          {m.role === "user" && (
-            <p className="msg-time">
-              <time className="ltr">{shownTime(m.at)}</time>
-              {m.retried_at !== undefined && (
-                <> · <span>{texts.retried(shownClock(m.retried_at))}</span></>
-              )}
-            </p>
-          )}
+          <p className="msg-time">
+            <time className="ltr">{shownTime(m.at)}</time>
+            {m.retried_at !== undefined && (
+              <> · <span>{texts.retried(shownClock(m.retried_at))}</span></>
+            )}
+          </p>
           {(m.failed === true || m.resend !== undefined) && (
             <div className="msg-failed">
               <span>{texts.notHandled}</span>

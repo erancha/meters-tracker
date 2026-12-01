@@ -58,7 +58,7 @@ pytest, which leaves out the correction matrix below. It creates `.venv` on its 
 The suite never touches AWS or the model. moto stands in for DynamoDB and S3, a hand-written
 fake in `tests/conftest.py` records the SES calls, and `tests/fake_model.py` returns canned
 photo readings and intents. `tests/engine_kit.py` builds an engine over the moto store with a
-clock the test sets, and seeds properties, apartments, periods, meters and readings.
+clock the test sets, and seeds properties, apartments, meters, readings and tariffs.
 `tests/test_template.py` checks the CloudFormation templates against the tables and settings
 the code expects. `tests/test_scripts.py` runs the stack lookups and settings loaders of
 `scripts/lib/app-env.sh`, `init-env.sh`, `aws-helper.sh` whole and the frontend step of
@@ -66,31 +66,33 @@ the code expects. `tests/test_scripts.py` runs the stack lookups and settings lo
 
 `tests/test_correction_matrix.py` is the correction matrix, generated from the field table (`FIELDS`
 in `src/common/fields.py`) and the table of records a correction may delete (`DELETES` in
-`src/common/corrections.py`). Its cases, exactly: every operation in eight seeded account states (an
-open period, a closed one with its successor, the row that closes one and opens the next, a replaced
+`src/common/corrections.py`). Its cases, exactly: every operation in eight seeded account states (a
+reading no bill counts yet, a reading inside a bill's stretch, a bill's end reading, a replaced
 meter, a meter, apartment and property to merge into, a vacant apartment, no tariff, a delegate)
 with every answer (a valid value then confirm, cancel, or the corrected record changed before the
 confirm; an invalid value; none; an unknown id; an unknown field); every waiting card kind in every
 state with every operation and a valid value confirmed; the card fields with every card kind and a
 valid, an invalid and no value, in one state per card; the inverse of every set in every state; and
-sixteen fixed-seed sequences. Every confirmed case goes on to a later photo of each live meter and
-the close, both checked to have happened, then checks that units are conserved: each stretch between
-two consecutive readings of a meter is billed in exactly one period, or in none across a reset or a
-vacate between them. Outcomes other than an answer's default are listed in the file with the rule
-that words them. Each case runs in an account of its own over one moto store, emptied after it,
-since moto copies its whole tables on every transaction. The matrix is marked `matrix`, so a plain
-`pytest` and the plain `test.sh` leave it out. Its slices (`MATRIX_SLICES`) run as separate pytest
-processes, as many at once as `nproc`, each under three minutes and at most about 590 MB at its
-peak. `./scripts/test.sh --matrix-records` runs the quick matrix, the eight record slices
-(`QUICK_SLICES`: every operation and answer in every state, with no waiting card), in about 6
-minutes with three processors, before a squash to main. `./scripts/test.sh --matrix` runs the full
-matrix on demand, all 60 slices, in about 33 minutes, and `./scripts/test.sh --matrix
-matrix_cards_open_1` runs one slice.
+sixteen fixed-seed sequences. Every confirmed case first checks that the bills still hold: a meter's
+bills chain from one end reading to the next start, each line's units are its stretch's, and each
+stretch between two consecutive counted readings of a meter is billed at most once. It then goes on
+to a later photo of each live meter and a bill of the apartment, both checked to have happened,
+after which every such stretch is billed exactly once. Outcomes other than an answer's default are
+listed in the file with the rule that words them. Each case runs in an account of its own over one
+moto store, emptied after it, since moto copies its whole tables on every transaction. The matrix is
+marked `matrix`, so a plain `pytest` and the plain `test.sh` leave it out. Its slices
+(`MATRIX_SLICES`) run as separate pytest processes, as many at once as `nproc`, each under three
+minutes and at most about 590 MB at its peak. `./scripts/test.sh --matrix-records` runs the quick
+matrix, the eight record slices (`QUICK_SLICES`: every operation and answer in every state, with no
+waiting card), in about 6 minutes with three processors, before a squash to main. `./scripts/test.sh
+--matrix` runs the full matrix on demand, all 60 slices, in about 33 minutes, and `./scripts/test.sh
+--matrix matrix_cards_open_1` runs one slice.
 
-`tests/test_owner_story.py` is the expectation for the owner's whole story, as verified in the
-browser on 29/10/2026, with its electricity meter identified by its handwritten label: linking a
-meter, closing its period from the next reading, pricing the close, a
-statement's tariffs, a water meter after a blurry photo, and a typed close or vacate. It drives
+`tests/test_owner_story.py` is the expectation for the owner's whole story, with its electricity
+meter identified by its handwritten label: linking it to a new apartment billed every month, the
+bill the next reading suggests, pricing the bill by typed tariffs, correcting its end reading and
+so its report, cancelling a statement's tariffs, linking a water meter after a blurry photo, and
+later readings within the hint. It drives
 the engine as the browser does, choosing only on the card the snapshot shows and checking that
 typed text is classified against that card, and asserts every card and reply on the way. The
 story's names, serials, readings and prices live in `scripts/tools/owner_story.py`.
@@ -169,7 +171,7 @@ other provider's key stored.
   file in every AWS repo; this repo's own options are in
   [`lib/aws-helper-app.sh`](../scripts/lib/aws-helper-app.sh), and `--help` prints both headers.
   `--functions` lists the deployed functions of both stacks and `--logs <function>` tails one,
-  named by its logical id or a unique part of it (`api`, `presignup`).
+  named by its logical id or a unique part of it (`api`, `presignup`, `reminder`).
   `./scripts/aws-helper.sh --errors --since 1d`, the warnings and errors of every function in
   both stacks, is the quickest health check;
   `--costs --since 1d` sums the model spend ([Logs](#logs)). `--ses-status` lists each address
@@ -217,7 +219,10 @@ The api Lambda logs JSON at INFO and above: one line per request, and one line p
 with `"event": "model_call"`, the kind of call (`read_meter`, `read_statement`, `classify`), the
 `provider:model` value, the input tokens billed at the full price, the tokens read from and
 written to the prompt cache, the output tokens, the seconds the call took and its cost in
-dollars ([Domain rules](domain-rules.md#model-call-cost)). The spend of a stack over a span:
+dollars ([Domain rules](domain-rules.md#model-call-cost)). Each typed message adds one line with
+`"event": "classified"`: the intent the model returned, its operations and arguments, a delegate's
+address left out. A message whose handling fails logs an ERROR naming the message, with the
+traceback of the error that failed it. The spend of a stack over a span:
 
 ```bash
 ./scripts/aws-helper.sh --costs --since 1d

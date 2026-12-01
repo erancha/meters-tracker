@@ -5,13 +5,14 @@
 
 A Hebrew chat for a building owner who bills each apartment for the water and electricity it
 uses. The owner sends a photo of a meter; the app reads the serial and the counter, proposes the
-reading, and saves it once the owner confirms. It keeps each meter's history and each apartment's
-billing periods, and after every reading reports the consumption and the charge. Each deployment
-runs in its operator's own AWS account and serves the owners the operator admits.
+reading, and saves it once the owner confirms. It keeps each meter's history, reports the
+consumption and the charge after every reading, and bills an apartment's meters whenever the owner
+asks, suggesting a bill when one is due. Each deployment runs in its operator's own AWS account
+and serves the owners the operator admits.
 
 **[Walk through a demo chat](https://dn6u06azerauv.cloudfront.net/demo.html)** — an animated
-replay of one owner's story on a phone screen, from linking an apartment's meters to the closing
-readings two months later. Its source is `docs/demo/demo.html`, which every deployment publishes
+replay of one owner's story on a phone screen, from linking an apartment's meters to the bill
+two months later. Its source is `docs/demo/demo.html`, which every deployment publishes
 beside the app.
 
 **Contents:** [Overview](#overview) · [Tech stack](#tech-stack) · [Architecture](#architecture) ·
@@ -20,33 +21,35 @@ beside the app.
 
 ## Overview
 
-- Everything happens in one chat, in Hebrew, in the browser. There are no forms: the app
-  proposes, and the owner confirms with a button or corrects it in plain words ("the reading is
-  39269"). On wide windows a panel beside the chat lists the day's saved and waiting readings.
-- A photo of a water or electricity meter is read for its serial number and its counter. Nothing
-  is saved until the owner confirms, and a photo the app cannot read with certainty is never
-  guessed at: it asks for a retake or a typed value.
-- A meter seen for the first time is linked to its property and apartment, which the chat
-  creates by name when they are new. A new meter in an apartment that already has one of the
-  same kind replaces it. An electricity display that shows two numbers is asked about once.
-- Each apartment bills by periods, two months by default, shared by its water and electricity
-  meters. A reading at or near the period's end offers to close it, and the next period opens
-  the day after. The owner can also close early, mark the apartment vacant, or set a new start
-  date for a new tenant, all in plain words.
-- After each reading the reply shows the previous reading, the consumption since then and over
-  the period so far, and the charge when prices are on record. Prices are typed in the chat or
-  read from a photo of a previous statement. On the first visit of a day, the chat names every
-  apartment whose period has ended without closing readings.
-- Readings that look wrong are questioned: a second reading on the same day, a value lower than
-  the last one (misread, or a reset meter), a jump far above the meter's usual daily use, or a
-  photo a few days off a period's closing reading, which can move the close to it.
-- Once a period is closed and both its meters are read and priced, the owner gets one email with
-  a PDF of the apartment's period: both meters, their costs and the total.
-- Sign-in is with a Google account. Only addresses on the operator's allowed list can sign up;
-  each gets an account of its own, unless an owner has added it in the chat as a delegate, who
-  then works in the owner's account. A delegate's address must be on the list too.
-- What is planned next, such as an email reminder of an unclosed period, is in the
-  [issues](https://github.com/erancha/meters-tracker/issues).
+- **One chat, in Hebrew**, in the browser. There are no forms: the app proposes, and the owner
+  confirms with a button or corrects it in plain words ("the reading is 39269"). On wide windows
+  a panel beside the chat lists the day's saved and waiting readings.
+- **A meter photo** is read for its serial number and its counter. Nothing is saved until the
+  owner confirms, and a photo the app cannot read with certainty is never guessed at: it asks for
+  a retake or a typed value.
+- **A new meter** is linked to its property and apartment, which the chat creates by name when
+  they are new. A new meter in an apartment that already has one of the same kind replaces it.
+  An electricity display that shows two numbers is asked about once.
+- **Readings that look wrong are questioned**: a second reading on the same day, a value lower
+  than the last one (misread, or a reset meter), or a jump far above the meter's usual daily use.
+  After each reading the reply shows the consumption since the previous reading and since the
+  meter's last bill, and the charge when prices are on record; prices are typed in the chat or
+  read from a photo of a previous statement.
+- **Bills on request.** The owner asks in plain words for a bill of an apartment, for both its
+  meters or one, up to any date. Each meter's bill starts where its previous bill ended, so no
+  reading is billed twice or skipped. Each meter deducts what the tenant prepays monthly for
+  that utility, and the amount to pay is rounded down to a multiple of 10. Once every meter on it
+  is priced, the owner gets the bill as a PDF by email. The latest bill can be updated to the
+  current prices and prepaid amounts and sent again, or cancelled; when its PDF was sent, an
+  email says it is void.
+- **Suggested bills.** Each apartment has a usual billing rhythm, two months by default. A
+  reading of a meter unbilled for that long or longer offers a bill, and the first visit of a day
+  names every such meter. A month-end email lists the apartments unread for that long and the
+  bills the owner declined when suggested. An apartment marked vacant is left out until its next
+  reading.
+- **Sign-in** is with a Google account. Only addresses on the operator's allowed list can sign
+  up; each gets an account of its own, unless an owner has added it in the chat as a delegate,
+  who then works in the owner's account. A delegate's address must be on the list too.
 
 ## Tech stack
 
@@ -56,7 +59,7 @@ beside the app.
   CloudFront
 - **Auth** — Cognito with Google as the only sign-in; a pre-sign-up Lambda enforces the allowed
   list and asks SES to verify each new address, so report mail can reach it
-- **Email** — SES sends the period report, a PDF drawn with fpdf2
+- **Email** — SES sends each bill's report, a PDF drawn with fpdf2, and the month-end reminder
 - **Model** — Claude (`claude-opus-5-5`) by default, or an OpenAI model, chosen by one deploy
   setting; each provider's own SDK, each answer parsed into a typed schema; each provider's API
   key in SSM Parameter Store
@@ -67,10 +70,11 @@ beside the app.
 
 ## Architecture
 
-Nothing runs between requests. Each chat turn wakes one Python function, which runs the turn
-through a scripted conversation engine: code decides every step and writes every reply, and the
-model is asked only to read a photo or to classify a message. The data lives in DynamoDB tables
-and the photos in S3, both kept when a stack is deleted.
+Nothing runs between requests but a daily scheduled function that sends the month-end reminder.
+Each chat turn wakes one Python function, which runs the turn through a scripted conversation
+engine: code decides every step and writes every reply, and the model is asked only to read a
+photo or to classify a message. The data lives in DynamoDB tables and the photos in S3, both kept
+when a stack is deleted.
 
 ```mermaid
 graph LR
@@ -81,7 +85,10 @@ graph LR
     L --> DB[(DynamoDB)]
     L --> S3[(S3 photos)]
     L --> M["Model API (Claude or OpenAI)"]
-    L --> SES[SES report email]
+    L --> SES[SES bill email]
+    SCH[Daily schedule] --> REM[reminder Lambda]
+    REM --> DB
+    REM --> SES
     CF[CloudFront] --> FB[(S3 app files)]
     C --> CF
 ```
@@ -130,8 +137,10 @@ backups) are in [scripts/tools/](scripts/tools/README.md).
 - [Sign-in](docs/sign-in.md) — how Google sign-in through Cognito works, the Google console
   setup for a new deployment, and who may sign in
 - [Design patterns](docs/design-patterns.md) — the shapes the code repeats and what each is for
-- [Domain rules](docs/domain-rules.md) — how readings are checked, how periods open and close,
-  and how consumption and charge are computed
+- [Domain rules](docs/domain-rules.md) — how readings are checked, how bills are made and
+  cancelled, and how consumption and charge are computed
+- [Workers' responsibilities and flows](docs/workers.md) — the month-end reminder: when it runs,
+  whom it emails, and what happens when a send fails
 - [Data model](docs/data-model.md) — each table's keys and attributes, the photos' layout and
   what outlives a stack
 - [Development & deployment](docs/development.md) — setup, tests, the scripts and the gotchas

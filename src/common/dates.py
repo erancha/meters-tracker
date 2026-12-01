@@ -31,16 +31,13 @@ def next_day(d: str) -> str:
     return (parse_iso(d) + timedelta(days=1)).isoformat()
 
 
+def stamp_day(stamp: str) -> str:
+    """The ISO date a stamp of Engine.stamp starts with."""
+    return stamp[: len("YYYY-MM-DD")]
+
+
 def fmt(d: date) -> str:
     return d.strftime("%d/%m/%Y")
-
-
-def fmt_day_month(d: date) -> str:
-    return d.strftime("%d/%m")
-
-
-def first_of_next_month(d: date) -> date:
-    return add_months(d.replace(day=1), 1)
 
 
 def parse_iso(s: str) -> date:

@@ -1,6 +1,6 @@
 # 0003. The billing period belongs to the apartment, not the meter
 
-- Status: Accepted
+- Status: Superseded by 0012
 - Date: 2026-10-28
 
 ## Context

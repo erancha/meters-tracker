@@ -47,8 +47,8 @@ docs/development.md explains the cost.
   settings that are not secrets: `SES_SENDER`, `ADMIN_EMAIL`, `ALLOWED_EMAILS`).
 - `aws-helper.sh <option>` — operates the deployed stack pair; the same file in every AWS
   repo, with this repo's options in `lib/aws-helper-app.sh`. `--logs <function>` tails one
-  function (`api`, `presignup`); `--errors --since 1d` is the health check, over every function;
-  `--costs`, `--ses-status | --ses-verify | --ses-unverify`;
+  function (`api`, `presignup`, `reminder`); `--errors --since 1d` is the health check, over
+  every function; `--costs`, `--ses-status | --ses-verify | --ses-unverify`;
   `--set-model-key <anthropic|openai>` writes that provider's key to SSM
   `/meters-tracker/llm/<provider>/api-key`; `--delete-stack --empty` empties the frontend
   bucket and deletes both stacks, with the tables and the files bucket retained.

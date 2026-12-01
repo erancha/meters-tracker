@@ -4,7 +4,7 @@ stack's name; the tables and the files bucket are resolved from that stack.
 
 An account's rows are keyed by its address: the pk is the address itself (access, properties,
 apartments, meters, tariffs, and the owner's own pending items and messages) or starts with the
-address and a "#" (periods by apartment, readings by meter). Its photos are the files bucket's
+address and a "#" (bills by apartment, readings by meter). Its photos are the files bucket's
 objects under "<address>/", every version included, since the bucket keeps old versions.
 
 - plan: the keys of every row and photo version the account owns, read by a scan of each table

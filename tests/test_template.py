@@ -214,3 +214,47 @@ def test_deploy_requires_the_admin_and_passes_it_to_the_api(app):
     assert '"AdminEmail=$ADMIN_EMAIL"' in body
     assert re.search(r"^require_settings params\.sh .*\bADMIN_EMAIL\b", STACK_PARAMS, re.MULTILINE)
     assert 'export ADMIN_EMAIL="' in (SCRIPTS / "lib" / "params.example.sh").read_text()
+
+
+def test_template_declares_retained_bills_table(app):
+    resources = app["Resources"]
+    properties = resources["BillsTable"]["Properties"]
+    assert properties["DeletionProtectionEnabled"] is True
+    variables = app["Globals"]["Function"]["Environment"]["Variables"]
+    assert variables["BILLS_TABLE"] == "BillsTable"
+    function = resources["ApiFunction"]["Properties"]
+    grants = [
+        p["DynamoDBCrudPolicy"]["TableName"]
+        for p in function["Policies"]
+        if "DynamoDBCrudPolicy" in p
+    ]
+    assert "BillsTable" in grants
+
+
+def test_template_schedules_reminder(app):
+    function = app["Resources"]["ReminderFunction"]["Properties"]
+    assert function["Handler"] == "handlers/reminder.handler"
+    # A retried run would mail again the owners the failed one already reached.
+    assert function["EventInvokeConfig"]["MaximumRetryAttempts"] == 0
+    assert function["Environment"]["Variables"] == {"SES_SENDER": "SesSender"}
+    [event] = function["Events"].values()
+    assert event["Type"] == "ScheduleV2"
+    assert event["Properties"]["ScheduleExpression"] == "cron(0 9 * * ? *)"
+    assert event["Properties"]["ScheduleExpressionTimezone"] == "Asia/Jerusalem"
+    # A schedule's name is unique in a region, so each stack's must carry the stack's name.
+    assert event["Properties"]["Name"] == "${AWS::StackName}-reminder-daily"
+    reads = {
+        p["DynamoDBReadPolicy"]["TableName"]
+        for p in function["Policies"]
+        if "DynamoDBReadPolicy" in p
+    }
+    assert reads == {
+        "AccessTable",
+        "PropertiesTable",
+        "ApartmentsTable",
+        "MetersTable",
+        "ReadingsTable",
+    }
+    assert not [p for p in function["Policies"] if "DynamoDBCrudPolicy" in p]
+    statements = [s for p in function["Policies"] if "Statement" in p for s in p["Statement"]]
+    assert [s["Action"] for s in statements] == ["ses:SendRawEmail"]

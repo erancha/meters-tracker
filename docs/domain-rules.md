@@ -2,21 +2,21 @@
 
 This document details the rules that the conversation engine of
 [Architecture](architecture.md#the-conversation-engine) enforces: the lifecycle of meters,
-readings and billing periods, and the arithmetic of consumption and charge, with the exact values
-the code uses. The arithmetic lives in `src/common/periods.py`, which does no I/O; the lifecycles
-live in the flows under `src/common/flows/`, which [The conversation engine](conversation.md)
-walks through.
+readings and bills, and the arithmetic of consumption and charge, with the exact values the code
+uses. The arithmetic lives in `src/common/billing.py`, which does no I/O; the lifecycles live in
+the flows under `src/common/flows/`, which [The conversation engine](conversation.md) walks
+through, and the month-end reminder in [Workers](workers.md).
 
 **Contents:** [Terms](#terms) · [Values](#values) ·
 [Checks before a reading is saved](#checks-before-a-reading-is-saved) ·
-[Period lifecycle](#period-lifecycle) · [Consumption and charge](#consumption-and-charge) ·
-[Period report](#period-report) · [Tariffs](#tariffs) · [Delegates](#delegates) ·
+[Bill lifecycle](#bill-lifecycle) · [Consumption and charge](#consumption-and-charge) ·
+[Bill report](#bill-report) · [Tariffs](#tariffs) · [Delegates](#delegates) ·
 [Model call cost](#model-call-cost)
 
 ## Terms
 
-- An **account** is one building owner's data: properties, apartments, meters, readings,
-  periods and tariffs. Its id is the owner's lowercase Google address.
+- An **account** is one building owner's data: properties, apartments, meters, readings, bills
+  and tariffs. Its id is the owner's lowercase Google address.
 - A **property** is a building or address; an **apartment** belongs to one property and is the
   unit that is billed. Both have free-text names, matched exactly.
 - A **meter** is a water or electricity meter and belongs to one apartment. A water meter is
@@ -26,9 +26,19 @@ walks through.
   rather than a unique serial number; a typed serial is stored the same way, so a label typed
   with spaces names the same meter. A meter is **live** until a replacement retires it.
 - A **reading** is a meter's value on a date, saved only after the user confirms it.
-- A **period** is an apartment's billing window: a start date and a length in whole months,
-  shared by all of the apartment's meters ([ADR 0003](adr/0003-period-belongs-to-apartment.md)).
-  At most one period of an apartment is open at a time.
+- A **bill** belongs to one apartment and covers one or more of its meters. Per meter it names a
+  start reading and an end reading and records the units, the price and the amount computed when
+  it was saved ([ADR 0012](adr/0012-bills-per-meter-on-request.md)).
+- A meter's **billing start** is the end reading of its latest bill, or its first counted reading
+  while it has never been billed. Every bill of the meter starts there, so the meter's bills
+  neither overlap nor leave a gap. The meter row keeps the end reading's key as `billed_to`.
+- A **late** reading is one dated on or before the billing start of a meter that has a bill: the
+  time it falls in is billed already, so it is kept as history that no bill counts. Before a
+  meter's first bill no reading is late: an earlier-dated reading counts and becomes its billing
+  start.
+- An apartment's **hint** is the number of months, 1 to 24, after which a meter left unbilled is
+  suggested for a bill: at the hint length or longer, the same threshold for the reading's
+  suggestion, the greeting and the reminder. It is a suggestion only: a bill may cover any stretch.
 - A **tariff** is a pair of VAT-inclusive prices, per kWh and per cubic meter, in force from its
   effective date.
 - A **delegate** is a Google address the owner lets work in the account: everything an owner
@@ -38,142 +48,197 @@ walks through.
 
 | Value | Where | Used for |
 |---|---|---|
-| `default_period_months`: 2 | `config/app.json` | Length of the period a new apartment gets |
-| `reclose_days`: 7 | `config/app.json` | Window after a closing reading that offers a re-close |
-| `close_days_before_end`: 7 | `config/app.json` | Days before a period's end that may close it |
+| `default_hint_months`: 2 | `config/app.json` | The hint the new-apartment question marks |
+| `reminder_days_before_month_end`: 0 | `config/app.json` | Reminder's days before month end |
 | `file_url_minutes`: 10 | `config/app.json` | Lifetime of a photo's presigned URL |
 | `sidebar_min_width_px`: 900 | `config/app.json` | Narrowest window with the day panel |
 | `correction_recent_readings`: 12 | `config/app.json` | Latest readings a lookup gives a meter |
-| `correction_dropped_photos`: 5 | `config/app.json` | Latest dropped photos the classifier gets |
+| `correction_dropped_photo_days`: 7 | `config/app.json` | Days of dropped photos listed |
 | `reading_jump_multiple`: 5 | `config/app.json` | Daily-average multiple that questions a reading |
 | `reading_jump_ceiling_per_day`: 10, 200 | `config/app.json` | Daily use questioned, per type |
+| `prepaid_defaults`: 250, 150 | `config/app.json` | A new apartment's prepaid amounts |
+| 1 to 24 | `src/common/fields.py` | Months of a hint, and of a bill's span back from today |
 | 100 | `src/common/store.py` | Most rows one correction writes |
 | 4 MiB, JPEG or PNG | `src/handlers/api.py` | Largest accepted photo, after base64 decoding |
 | 200 | `src/common/store.py` | Messages `GET /chat` returns |
+| 09:00 daily | `scripts/template.yaml` | When the reminder Lambda wakes |
 | Asia/Jerusalem | `src/common/dates.py` | The zone of every date and of "today" |
 
 ## Checks before a reading is saved
 
-Run in this order on confirmation, each stopping at its own card:
+Run in this order on confirmation of a known meter's reading, each stopping at its own card:
 
-1. **Same date.** The meter already has a reading on that date: confirming replaces its value
-   and photo.
-2. **Lower than before.** The value is below the meter's latest earlier reading. The user picks
+1. **Late.** On a meter that has a bill, a reading dated on or before its billing start is saved
+   at once as late, with no further check, and the reply names the end date of the bill that
+   covers its date and says that cancelling that bill would include it. A reset on a late reading
+   changes no bill. On a day the meter already has a reading, the late reading is not saved: that
+   reading may be a bill's edge, which no card replaces, so the reply names it and the bill that
+   covers it and says to correct that reading or cancel the bill.
+2. **Same date.** The meter already has a reading on that date, and a meter keeps one reading a
+   day. "להחליף" replaces its value and photo, "ביטול" drops the new photo, and a date typed for
+   either reading moves it off that day, after which the new reading is checked again.
+3. **Lower than before.** The value is below the meter's latest earlier reading. The user picks
    misread (retake or type the value), replaced (refused: a replaced meter has a new serial, so
    the new one is photographed instead), or reset (the reading is saved flagged as a reset).
-3. **Far above the meter's history.** The consumption per day since the meter's latest earlier
+4. **Higher than the next.** A reading dated before a later one has a value above it, so the
+   meter would run back between them, unless the later reading is a reset. The card names the
+   later reading; misread asks for the value, cancel drops the photo, and a typed value or date
+   corrects it. A same-day replacement and a late reading are not checked against the next
+   reading, and a correction can still put a meter's values out of order; a stretch whose values
+   run back then reads as such on a correction card, never as negative use.
+5. **Far above the meter's history.** The consumption per day since the meter's latest earlier
    reading is above `reading_jump_multiple` times the meter's own daily average, taken over its
    earlier readings since its last reset. A meter with fewer than two such readings, or no
    consumption between them, has no average and is judged against its type's
    `reading_jump_ceiling_per_day`, set well above what an apartment uses: a typical apartment
    draws under a cubic metre of water and under 30 kWh a day, so a reading past the ceiling is
    a mistyped or misread digit far more often than a real reading. The card names the daily
-   consumption and the figure it is judged against; confirm saves the reading, a typed value
+   consumption and the figure it is judged against; confirm saves it, a typed value
    corrects it. A reading saved as a reset is not judged, since its consumption since the
    previous reading is unknown.
-4. **No open period.** The apartment is vacant: confirming opens a period starting on the
-   reading's date, with the apartment's length, and the reading opens it.
-5. **Near the latest closing reading** of this meter:
-   - dated before it, yet on or after the closed period's end — a **swap** is offered;
-   - dated after it by at most `reclose_days` days — a **re-close** is offered.
+6. **Bill suggested.** When the reading is dated the apartment's hint or longer after the meter's
+   billing start, the card says since when the meter is unbilled and offers to make a bill now
+   (the expected answer) or later; either way the reading is saved. Bill opens a bill of the
+   apartment's meters, each to its latest reading. Later records the day on the apartment
+   (`bill_declined_on`), which the month-end reminder reports until a bill is saved. The stretch
+   is measured from the billing start, not from the previous reading, so frequent readings never
+   keep the question away. An apartment marked vacant, or one with a bill waiting for this
+   reading, is not asked.
 
-   Either way, accepting moves both of the old reading's period flags to the new reading and
-   sets the closed period's `closed_on` to its latest closing reading's date. A next period, when
-   there is one, moves to start the day after, as a close opens it. Declining saves an ordinary
-   reading.
-6. **Period end near or reached.** With no close already waiting, a reading dated on or after the
-   open period's last day, or at most `close_days_before_end` days before it, offers to close the
-   period with it or keep it as an ordinary reading; typing that the apartment is empty
-   (`vacate`) closes the period with it and marks the apartment vacant.
+A new meter's first reading is linked by the link flow and becomes its billing start. Any saved
+reading, photographed or typed, late or counted, clears the apartment's vacant mark. After a save
+that has a previous reading, the reply shows it, the next reading when there is one, the
+consumption since the previous (or that the meter was reset), the consumption since the billing
+start, and the charge at the tariff in force on the reading's date when one is. A reading dated
+before every other one names the next reading and says there is no reading before its date.
 
-A meter's first saved reading in the open period becomes that period's opening reading for the
-meter. After a save that has a previous reading, the reply shows it, the consumption since it
-(or that the meter was reset), the period's consumption, final or so far, and the charge when a
-tariff is in force. The reply to a reading that closes a period is built after the close, so it
-reports the closed period.
+## Bill lifecycle
 
-## Period lifecycle
-
-- **End.** A period's last day is the day before the same day-of-month `months` later, with the
-  day clamped to that month's length: a period from 2026-11-01 of 2 months ends 2026-12-31.
-- **Close.** Started by a reading at the end (above), by typed text such as "close the period"
-  (`close_period`), or by "the apartment is empty" (`vacate`). The closing reading of each live
-  meter is its latest reading after its opening reading in the period. While any live meter has
-  none, the close is parked: no card shows, the reply names the missing meters, and the
-  apartment's next ordinary saved reading resumes it. Asking to close that apartment again
-  shows the parked close as a card whose only option cancels it; the next photo parks it again,
-  so the photo's own card comes first. A close chosen on a reading's card (the close option, or
-  a typed vacate) closes at once, since the owner has just confirmed the reading, or, when parked,
-  once its last missing reading is saved; any other close shows a card listing every closing
-  reading, and if the readings change before it is answered, the card is shown again with the new
-  ones. The card offers confirm alone, or vacate alone for a typed vacate; a typed vacate on a
-  confirm card closes without a next period.
-- **On closing** each closing reading is flagged as closing the period, `closed_on` is the
-  latest closing reading's date, and the next period opens the day after with the same length,
-  the closing readings flagged as its opening readings. A close always opens the next period the
-  day after; a correction may also start it on the closing day itself
-  ([Warn or refuse](conversation.md#corrections-of-saved-records)).
-  **Vacate** closes without opening a next period; the apartment's next photo offers a new one
-  (check 4). The reply lists the closing readings.
-- **Change.** Typed text naming a start date, a length or both (`change_period`) shows a card
-  with the effect. On an open period that card is a correction: it changes the length in place or
-  moves the start, and moving the start re-points the readings that open or close the period. On a
-  vacant apartment it opens a period, from today unless a date is given. A new length is the
-  apartment's too, written in one transaction with the period.
+- **Asking.** A typed request (`bill`) names an apartment and, optionally, the meter types (both
+  when none), a start date, an end date, or a span back from today ("in the last months", the
+  hint when no number is named, 1 to 24 months), which ends today unless an end date is named. A
+  new request replaces a bill of the same apartment still waiting.
+- **Meters.** The bill takes the apartment's live meters of the requested types and its retired
+  ones that still have an unbilled stretch, each as its own line.
+- **Start.** Always the meter's billing start; nothing can skip a stretch. When a named start date
+  differs from it, the card adds a line saying where the bill starts and why.
+- **End.** With no end date, each meter's latest reading. With one: the reading on that date;
+  else, with readings on both sides of it, a card asks which of the two to end at; else the one
+  side there is.
+- **No newer reading.** A meter with no counted reading after its billing start has nothing to
+  bill: a card asks for a newer reading, as a photo or a typed value (which becomes a reading card
+  dated today). The bill waits behind the reading's card and comes back once a reading of the
+  apartment is saved. Answering none leaves the meter out, named as unbilled since its billing
+  start.
+- **Value that runs back.** A stretch whose value falls between two consecutive counted readings
+  with no reset at the later one is never billed: the meter is left out, the card naming the two
+  readings and saying to correct one or mark a reset.
+- **Summary card.** Per meter its start and end readings, units, price and amount; the total, or
+  none while a line has no price; a line per meter left out; and a note when a tariff took effect
+  inside a meter's stretch. A typed date moves the end of every included meter; a typed request
+  keeps only the meter types it names ("without electricity") or moves one type's end. When every
+  meter is left out, the card is replaced by a reply saying there is nothing to bill.
+- **Saving.** Confirming writes the bill and moves each meter's `billed_to` to its end reading, in
+  one transaction conditioned on each `billed_to` still being what the card was computed from; a
+  bill saved meanwhile for one of the meters drops the card with a reply saying so. The save
+  clears `bill_declined_on`, marks the bill for its report, and asks for tariffs when a line has
+  no price.
+- **Cancelling.** A typed request (`cancel_bill`) shows a card naming the apartment's latest bill:
+  its dates, the day it was made, its total, and, when its report was sent, that an email will
+  say it is void. Anyone who may bill,
+  the owner or a delegate, may cancel. Only a bill that is the latest for each of its meters can
+  be cancelled. Confirming deletes it and moves each meter's `billed_to` back to the bill's start,
+  or to none for a meter it billed first, conditioned on `billed_to` still being the bill's end.
+  When the bill's report was sent, an email under the same subject says that bill is void; a
+  failed send is said in the chat. A request for tariffs that only the cancelled bill needed is
+  dropped.
+- **Updating.** A typed request (`update_bill`) names an apartment and optionally meter types,
+  all when none is named. For each type it takes the apartment's latest bill holding a line of
+  that type, live or retired meter alike. Only those lines change: each takes the price in force
+  on its end reading's date, so a corrected price of that tariff reaches it and a tariff that
+  starts after the bill's end does not, and the apartment's current prepaid amount for its type.
+  Units and stretches stay. The card lists each changed price, allowance and amount to pay;
+  confirming saves the bills and sends each one's corrected report, naming the earlier report
+  to ignore. With nothing to change, a reply says so and nothing is sent.
+- **Billed readings.** While a bill stands, its start and end readings may have their value
+  corrected but not be deleted, re-dated or moved to another meter, and its meters may not move
+  to another apartment; each refusal names the bill and says to cancel it first
+  ([Corrections](conversation.md#corrections-of-saved-records)).
+- **Vacant.** Typing that the apartment is empty (`vacant`) marks it vacant: no reading card
+  suggests a bill for it, and the greeting and the reminder leave it out, until its next saved
+  reading.
+- **Hint.** A new apartment's link asks every how many months the owner usually bills it, with
+  buttons for one to three months and `default_hint_months` marked; a typed number answers too.
+  An apartment's hint is corrected like any saved field.
 - **Welcome.** The first `GET /chat` of an account with no messages adds a welcome that says to
   start with a photo of a water or electricity meter.
-- **Greeting.** A greeting appears only when an apartment's period is past its end: the open period
-  ended before today while a live meter has no reading dated on or after its last day. Then the
-  first `GET /chat` of a day that has no message yet adds a greeting naming every such
-  apartment; with none, it adds nothing.
+- **Greeting.** The first `GET /chat` of a day that has no message yet adds a greeting naming
+  every live meter of a non-vacant apartment whose billing start lies the apartment's hint or
+  longer before today, with that date and the number of days since; with none, it adds nothing.
+- **Reminder.** On the month's last day less `reminder_days_before_month_end`, each owner gets an
+  email naming the non-vacant apartments with no reading for their hint or longer, and the meters
+  whose suggested bill was declined and that are still unbilled since
+  ([Workers](workers.md#the-month-end-reminder)).
 
 ## Consumption and charge
 
-- **Consumption** of a meter in a period runs from its opening reading to its closing reading,
-  or to its latest reading while the period is open. A reading flagged as a reset ends one
-  stretch at the reading before it and starts the next at itself; the period's units are the
-  sum of the stretches. Consumption is per meter, so a replaced meter and its successor are
-  reported separately.
-- **Final** when the meter's last reading in the period is its closing reading; while the period
-  is open, the consumption is the count so far.
-- **Charge** is the consumption × the price for the meter's type, rounded to 2 decimal places.
-  The price comes from the tariff with the latest effective date on or before the closing
-  reading's date when final, or on or before today while the period is open. With no tariff in
-  force on that date the reply says so and shows no amount; no later or guessed tariff is used.
-  A tariff that leaves a type unpriced counts as no tariff for that type.
+- **Units** of a meter over a bill's stretch run from its start reading to its end reading,
+  counting only readings that are not late. A reading flagged as a reset ends one accumulation
+  at the reading before it and starts the next at itself; the stretch's units are the sum.
+  Consumption is per meter, so a replaced meter and its successor are separate lines.
+- **Charge** is the units × the price for the meter's type, rounded to 2 decimal places. A bill
+  line's price comes from the tariff with the latest effective date on or before its end
+  reading's date; a reading's reply uses the reading's own date. With no tariff in force on that
+  date the line has no price and no amount; no later or guessed tariff is used. A tariff that
+  leaves a type unpriced counts as no tariff for that type. A stretch is never split: when a
+  price was in force on its start date and a different one on its end date, the card and the
+  report say so in one line. A first tariff that starts inside the stretch is no change.
+- **Prepaid allowance.** An apartment may hold a monthly prepaid amount per meter type, what its
+  tenant pays toward that utility each month. A bill line deducts its type's amount for its
+  stretch's days: the allowance is the amount × the days from the start reading's date to the
+  end reading's date × 12 / 365, rounded to 2 decimal places. The line's charge after it is
+  never below zero, so an unused allowance stays with the owner and never lowers another line.
+- **Amount to pay.** A bill's total is the sum of its lines' amounts; its amount due is the sum
+  of their charges after allowances; its amount to pay is the amount due rounded down to a
+  multiple of 10, with or without prepaid amounts. The card shows the exact amount due struck
+  through beside it. A line with no price leaves the bill with no total, due or amount to pay.
+- **Fixed once saved.** A bill keeps the units, price, amount, prepaid amount and allowance it
+  was saved with. Only a correction of the readings it counts or of its meter's type, a first
+  price for a line that had none, or the owner's update of the bill changes them. A corrected
+  line keeps the price and prepaid amount it was billed at unless its meter's type changed, when
+  it takes the new type's price and the apartment's amount for that type.
 
-## Period report
+## Bill report
 
-- **When.** Once per period, when its bill is complete: the period is closed, the apartment has a
-  live electricity meter and a live water meter, each with its closing reading for the period,
-  and each type has a price in force on the closing date. The step that completes it sends the
-  report: the close, or saving the tariff that prices the closed period for the first time. A
-  reading in an open period, a correction, and a tariff that reprices an already priced period
-  send nothing. A period that lacks any of these sends nothing, and the turn that marked it adds
-  a line naming what it lacks. An apartment with only one type of meter gets no report. A late
-  meter's reading that closes a closed period for it marks the period too.
+- **When.** A bill's report is due once every line of the bill has a price. The step that makes
+  it due sends it: saving the bill, saving the tariff that prices its last unpriced line, or a
+  correction that changes its figures. A bill of one meter gets a report too. While a line has no
+  price, the turn that marked the bill adds a line naming the prices it lacks.
 - **Outcome.** The turn that sends a report adds a line naming the address it went to. A failed
   send adds a line saying so, in the owner's chat as well when a delegate caused it, marks the
-  period, and the first chat load of a later day sends the report again until it goes out. A
+  bill, and the first chat load of a later day sends the report again until it goes out. A
   message asking to resend, or saying the address is verified, sends every failed report of the
   account in that turn, whatever card is shown, which shows again after the lines. It first asks
   SES whether the owner's address is a verified identity: when it is not, the reply names the
   address and nothing is sent. With no failed report waiting, the reply says so.
-- **Figures.** Each live meter shows its opening reading, its closing reading, its units, its
-  price and its cost, all as in the section above.
-- **Total.** The sum of the costs.
-- **Sending.** A turn marks each period it may have completed, and after the turn's replies the
-  engine sends each marked report that `report.missing` finds due. `src/common/report.py` takes the
-  figures from `period_figures`, the code the chat's summary uses, and draws a one-page PDF with
-  fpdf2, shaping the Hebrew with HarfBuzz and the DejaVu Sans font under `src/common/fonts/`; it is
-  imported only when a report is drawn. `src/common/notify.py` sends it through SES as raw MIME,
-  base64 encoded, from the verified `SES_SENDER`, under the fixed subject of
-  [ADR 0004](adr/0004-fixed-email-subject.md); the api Lambda's SES policy allows every identity,
-  since the SES sandbox also checks the recipient's address. A failed send never fails the turn,
-  since the reading is already saved: it is logged and marked on the period row (`report_failed`,
-  with the report it replaces), and the send that goes out clears the mark.
-- **Re-close.** It sends the corrected report, which names the one to ignore by the period's
-  closing date before the move, the date that report carried.
+- **Figures.** Each meter on the bill shows its start reading, its end reading, its units, its
+  price and its amount, as the bill recorded them, and when a line has an allowance, a prepaid
+  row and a charge-after-prepaid row. Below them the report states the total, the amount after
+  prepayment when it differs, the exact amount struck through when rounding changed it, and the
+  amount to pay.
+- **Sending.** After the turn's replies the engine sends each marked report that `report.missing`
+  finds due. `src/common/report.py` draws a one-page PDF with fpdf2, shaping the Hebrew with
+  HarfBuzz and the DejaVu Sans font under `src/common/fonts/`; it is imported only when a report
+  is drawn. `src/common/notify.py` sends it through SES as raw MIME, base64 encoded, from the
+  verified `SES_SENDER`, under the fixed subject of [ADR 0004](adr/0004-fixed-email-subject.md);
+  the api Lambda's SES policy allows every identity, since the SES sandbox also checks the
+  recipient's address. A failed send never fails the turn, since the bill is already saved: it is
+  logged and marked on the bill row (`report_failed`, with `report_ignored`, the report it
+  replaces), and the send that goes out clears the mark.
+- **Corrected report.** A correction or an update that changes a bill's figures (a line's units,
+  price, amount or allowance, or the total or the amount to pay) sends the report again; when
+  one was sent, the new one names it to ignore by the day it was sent. A change that leaves the
+  figures as they were, such as renaming a billed meter, sends nothing.
 
 ## Tariffs
 
@@ -190,20 +255,21 @@ the effective date.
   button until prices are typed.
 - **Carry-forward.** A price not given is the one in force on the effective date, recomputed
   when the date changes. With none in force the type is saved unpriced (null).
-- **Asking.** A close whose closing readings have no price in force is followed by a
-  card that asks for tariffs, with no buttons, effective from the earliest such closing date;
-  the tariffs card then names that date as a closing reading's date until a typed date
+- **Asking.** A saved bill with a line that has no price in force is followed by a card that
+  asks for tariffs, with no buttons, effective from the earliest end date of any bill line still
+  unpriced; the tariffs card then names that date as a bill's end date until a typed date
   replaces it. The request never blocks other cards: it shows only when no other card awaits,
   and typed text reaches it only when no other card awaits and the text is prices or a date
   (moving it to the tariffs card), a cancel (dropping it) or a question; other typed requests pass
   it by. An ordinary save without a tariff only says there is no charge.
 - **One at a time.** A statement photo replaces whichever tariffs card waits, the request or a
   tariffs card, so at most one tariffs card waits at a time.
-- **Saving** writes the row under its effective date, replacing a row of the same date, and the
-  reply lists each period, closed or open, whose charge the row changes, per meter, with its
-  units and its charge now. The earlier charge is left out: a tariff changes only the charge on
-  units the line already names, and a correction's card is where figures stand beside the ones
-  they replace.
+- **Saving** writes the row under its effective date, replacing a row of the same date. It
+  prices each bill line that had no price, which may make a bill's report due, and leaves a line
+  already priced as it was billed. The reply lists each bill line and each unbilled stretch whose
+  charge the row changes, per meter, with its units and its charge now. The earlier charge is
+  left out: a tariff changes only the charge on units the line already names, and a correction's
+  card is where figures stand beside the ones they replace.
 
 ## Delegates
 

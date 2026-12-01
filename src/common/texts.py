@@ -5,7 +5,8 @@ Hebrew themselves, so the owner's wording corrections touch this file only."""
 from datetime import date
 
 from common.access import OWNER
-from common.dates import fmt, fmt_day_month, parse_iso
+from common.billing import charged
+from common.dates import fmt, parse_iso, stamp_day
 
 OPTION_LABELS = {
     "confirm": "אישור",
@@ -14,10 +15,12 @@ OPTION_LABELS = {
     "misread": "טעות בקריאה",
     "replaced": "המונה הוחלף",
     "reset": "המונה התאפס",
-    "close": "סגירת התקופה",
-    "keep_open": "קריאה רגילה, בלי סגירה",
-    "reclose": "סגירה מחדש עם הקריאה הזו",
-    "vacate": "סגירה, הדירה ריקה",
+    "bill": "להפיק חשבון",
+    "later": "לא עכשיו",
+    "none": "אין קריאה חדשה",
+    "replace": "להחליף",
+    "all": "כל הדירות",
+    "reject": "ביטול",
 }
 
 METER_KINDS = {"electricity": "חשמל", "water": "מים"}
@@ -36,6 +39,10 @@ RECORDS_TITLE = "רשומות"
 QUOTE_MARKS = "\"'״׳"
 # Names the field a card's last question asked for, which a bare answer then fills.
 ASKED_TITLE = "שאלה"
+# Names the saved record a card asks about, which "the existing one" in a message then means.
+ABOUT_TITLE = "רשומה שבכרטיס"
+# Names the user's previous typed request and its classification, which a follow-up narrows.
+PREVIOUS_TITLE = "בקשה קודמת"
 EMPTY_VALUE = "ריק"
 
 
@@ -49,19 +56,16 @@ def rate(per_day: float) -> str:
     return f"{per_day:,.0f}" if per_day >= 10 else f"{per_day:.1f}"
 
 
-def months_phrase(months: int) -> str:
-    if months == 1:
-        return "לחודש"
-    if months == 2:
-        return "לחודשיים"
-    return f"ל־{months} חודשים"
-
-
 def meter_name(meter_type, serial) -> str:
     return f"מונה {METER_KINDS[meter_type]} {serial}"
 
 
 DATE_LINE = "תאריך: {}"
+# A photo with no date given is dated the day it was sent, which an old photo is not.
+SENT_DAY_LINES = [
+    "תאריך: {} (יום שליחת התמונה)",
+    "אם התמונה צולמה ביום אחר, אפשר לכתוב את התאריך שלה.",
+]
 
 
 def reading_card(
@@ -72,20 +76,27 @@ def reading_card(
     value,
     value_uncertain,
     d: date,
+    sent_day: bool,
     alternatives,
     position,
 ):
+    """sent_day marks a date no one gave: the day the photo was sent."""
     title = f"{meter_name(meter_type, serial)} · {property_name} / {apartment}"
     doubt = [VALUE_DOUBT] if value_uncertain else []
+    dated = (
+        [SENT_DAY_LINES[0].format(fmt(d)), SENT_DAY_LINES[1]]
+        if sent_day
+        else [DATE_LINE.format(fmt(d))]
+    )
     if alternatives is None:
         value_line = f"קריאה: {number(value)} {UNITS[meter_type]}"
-        return title, [value_line, *doubt, DATE_LINE.format(fmt(d))]
+        return title, [value_line, *doubt, *dated]
     choices = [
         f"{POSITION_NAMES[p]}: {number(alternatives[p])}" + (" (מסומן)" if p == position else "")
         for p in POSITION_NAMES
         if p in alternatives
     ]
-    return title, ["בצג שני מספרים. איזה מהם הקריאה?", *choices, *doubt, DATE_LINE.format(fmt(d))]
+    return title, ["בצג שני מספרים. איזה מהם הקריאה?", *choices, *doubt, *dated]
 
 
 VALUE_DOUBT = "ספרה בקריאה לא נקראה בוודאות. אם הקריאה שגויה, אפשר לכתוב את הקריאה הנכונה."
@@ -96,7 +107,7 @@ def not_a_meter() -> str:
 
 
 UNREADABLE_SERIAL = "המספר הסידורי"
-# An electricity meter is told apart by the name handwritten beside it.
+# An electricity meter is told apart by the name written beside it.
 UNREADABLE_LABEL = "השם שכתוב ליד המונה"
 UNREADABLE_VALUE = "הקריאה"
 UNREADABLE_PHOTO = "התמונה"
@@ -128,7 +139,10 @@ def discarded() -> str:
 def duplicate_reading(value, d: date):
     return (
         f"קריאה של המונה הזה מ־{fmt(d)} כבר קיימת: {number(value)}",
-        ["אישור יחליף אותה בקריאה החדשה."],
+        [
+            "למונה נשמרת קריאה אחת ביום. אפשר להחליף אותה בקריאה החדשה.",
+            "אם אחת הקריאות מיום אחר, אפשר לכתוב את התאריך הנכון שלה.",
+        ],
     )
 
 
@@ -152,6 +166,17 @@ def jump_reading(meter_type, prev: dict, value, per_day: float, average: float |
             f"זו צריכה של {rate(per_day)} {unit} ביום, {usual}.",
             "אישור ישמור את הקריאה; אם זו טעות, אפשר לכתוב את הקריאה הנכונה.",
         ],
+    )
+
+
+def above_next(following: dict, value):
+    """A reading dated before a lower one: the meter would run back between them."""
+    return (
+        (
+            f"הקריאה {number(value)} גבוהה מהקריאה שאחריה ({number(following['value'])}, "
+            f"{fmt(parse_iso(following['date']))})"
+        ),
+        ["כך המונה יורד בין שתי הקריאות. אם הקריאה או התאריך שגויים, אפשר לכתוב את הנכונים."],
     )
 
 
@@ -186,54 +211,100 @@ def replaced_has_new_serial() -> str:
     )
 
 
-def change_card(apartment, start: date, months):
-    return (
-        f"לפתוח ל{apartment} תקופה מ־{fmt(start)} {months_phrase(months)}?",
-        ["קריאת הפתיחה תהיה הצילום הבא של כל מונה."],
-    )
-
-
-def change_cancelled() -> str:
-    return "התקופה לא שונתה."
-
-
 def misread() -> str:
     return "אפשר לצלם שוב, או לכתוב את הקריאה הנכונה."
 
 
-def propose_close(end: date, reading_date: date):
-    if reading_date < end:
-        return (f"התקופה מסתיימת ב־{fmt(end)}, והקריאה קרובה לסופה.", ["לסגור את התקופה איתה?"])
-    return (f"זו הקריאה הראשונה אחרי סוף התקופה ({fmt(end)}).", ["לסגור את התקופה איתה?"])
-
-
-def propose_reclose(prev_date: date):
-    return (f"התקופה נסגרה ב־{fmt(prev_date)}.", ["לסגור אותה מחדש עם הקריאה הזו במקום הקודמת?"])
-
-
-def propose_swap(closing_date: date):
+def suggest_bill(meter_type, start: date, apartment):
+    """The question a reading asks when its meter has gone unbilled past the apartment's hint;
+    start is the meter's billing start."""
     return (
-        f"הקריאה מוקדמת מקריאת הסגירה מ־{fmt(closing_date)}.",
-        ["להחליף את קריאת הסגירה בקריאה הזו?"],
+        f"מונה ה{METER_KINDS[meter_type]} לא חויב מאז {fmt(start)}.",
+        [f"להפיק עכשיו חשבון ל{apartment}? הקריאה תישמר בכל מקרה."],
     )
 
 
-def propose_open(start: date):
+def _covered(bill_end: date) -> str:
+    """Why a reading dated on or before its meter's billing start counts in no bill; bill_end is
+    the end date of the bill that covers its date."""
     return (
-        "לדירה אין תקופה פתוחה.",
-        [f"לפתוח תקופה חדשה מ־{fmt(start)}, עם הקריאה הזו כקריאת פתיחה?"],
+        f"לא תיכלל בחשבון: התאריך שלה כבר מכוסה בחשבון שהסתיים ב־{fmt(bill_end)}. "
+        "כדי לכלול אותה, צריך לבטל את החשבון הזה."
     )
+
+
+def late_same_day(meter_type, serial, other: dict, bill_end: date) -> str:
+    """The reply to a reading dated on or before its meter's billing start, on a day the meter
+    already has a reading; other is that reading."""
+    return (
+        f"הקריאה לא נשמרה: ל{meter_name(meter_type, serial)} כבר יש קריאה באותו יום, "
+        f"{dated_value(other)}, והתאריך מכוסה בחשבון שהסתיים ב־{fmt(bill_end)}. "
+        "אפשר לתקן את הקריאה הקיימת, או לבטל קודם את החשבון הזה."
+    )
+
+
+def late_reading(bill_end: date) -> str:
+    """The reply to a reading saved on or before its meter's billing start."""
+    return f"הקריאה נשמרה, אבל {_covered(bill_end)}"
+
+
+def reading_turns_late(meter_type, serial, d: date, bill_end: date) -> str:
+    """A correction card's line for a reading it dates on or before its meter's billing start."""
+    return f"הקריאה של {meter_name(meter_type, serial)} מ־{fmt(d)} {_covered(bill_end)}"
+
+
+def _bill_named(apartment, start: date, end: date) -> str:
+    return f"החשבון של {apartment} מ־{fmt(start)} עד {fmt(end)}"
+
+
+def billed_reading_locked(meter_type, serial, d: date, apartment, start: date, end: date) -> str:
+    """The refusal of a change to the date or meter of a reading that starts or ends a bill, or of
+    its delete."""
+    return (
+        f"הקריאה של {meter_name(meter_type, serial)} מ־{fmt(d)} היא קריאת התחלה או סוף של "
+        f"{_bill_named(apartment, start, end)}, ולכן אי אפשר למחוק אותה, לשנות את התאריך שלה "
+        "או להעביר אותה למונה אחר. את הערך שלה אפשר לתקן. "
+        "לשינוי אחר צריך לבטל קודם את החשבון הזה."
+    )
+
+
+def billed_reset_locked(meter_type, serial, d: date, apartment, start: date, end: date) -> str:
+    """The refusal to take a reset that a bill counts out of that bill's stretch or meter."""
+    return (
+        f"הקריאה של {meter_name(meter_type, serial)} מ־{fmt(d)} מאפסת את המונה בתוך "
+        f"{_bill_named(apartment, start, end)}, ולכן אי אפשר להעביר אותה מחוץ לחשבון הזה או "
+        "למונה אחר. אפשר לתקן את הערך שלה או לשנות את התאריך שלה בתוך החשבון; "
+        "לשינוי אחר צריך לבטל קודם את החשבון הזה."
+    )
+
+
+def billed_meter_locked(meter_type, serial, apartment, start: date, end: date) -> str:
+    """The refusal of a change that takes a billed meter off its bill's apartment, merges it into
+    another or deletes it."""
+    return (
+        f"{_bill_named(apartment, start, end)} כולל את {meter_name(meter_type, serial)}, ולכן "
+        "אי אפשר למחוק אותו, לאחד אותו עם מונה אחר או להעביר אותו לדירה אחרת. "
+        "אפשר לבטל קודם את החשבון הזה, ואז לבקש את השינוי שוב."
+    )
+
+
+def marked_vacant(apartment) -> str:
+    return f"סימנתי את {apartment} כדירה ריקה: לא אציע לה חשבון עד שתישמר בה קריאה חדשה."
 
 
 def no_previous_reading() -> str:
     return "אין עדיין קריאה קודמת, ולכן אין עדיין צריכה."
 
 
+def no_reading_before() -> str:
+    return "אין קריאה לפני התאריך הזה, ולכן אין צריכה עד אליו."
+
+
 def dated_value(reading) -> str:
     return f"{number(reading['value'])} ({fmt(parse_iso(reading['date']))})"
 
 
-def _reading_line(label, reading) -> str:
+def reading_line(label, reading) -> str:
     return f"{label}: {dated_value(reading)}"
 
 
@@ -247,22 +318,37 @@ def summary_after_save(
     meter_type,
     previous,
     current,
+    following,
     since_previous,
-    period_units,
+    start: date | None,
+    billed: bool,
+    start_units,
     amount,
 ) -> str:
+    """previous and following are the meter's readings on each side of current, None at either
+    end; start is the meter's billing start, None when the reading is that start itself; billed
+    tells the end of a bill from a first reading; amount is None when no tariff prices the
+    units."""
     unit = UNITS[meter_type]
     head = f"{property_name} / {apartment} · {METER_KINDS[meter_type]}"
+    after = [] if following is None else [reading_line("קריאה הבאה", following)]
     if previous is None:
-        return "\n".join([head, _reading_line("קריאה נוכחית", current), no_previous_reading()])
-    lines = [head, _reading_line("קריאה קודמת", previous), _reading_line("קריאה נוכחית", current)]
+        alone = no_previous_reading() if following is None else no_reading_before()
+        return "\n".join([head, reading_line("קריאה נוכחית", current), *after, alone])
+    lines = [
+        head,
+        reading_line("קריאה קודמת", previous),
+        reading_line("קריאה נוכחית", current),
+        *after,
+    ]
     if since_previous is None:
         lines.append("המונה התאפס בקריאה הזו; הצריכה מתחילה ממנה מחדש.")
     else:
         lines.append(f"צריכה מאז הקריאה הקודמת: {number(since_previous)} {unit}")
-    if period_units is None:
+    if start is None:
         return "\n".join(lines)
-    lines.append(f"צריכה מתחילת התקופה: {number(period_units)} {unit}")
+    since = "החשבון האחרון" if billed else "הקריאה הראשונה"
+    lines.append(f"צריכה מאז {since} ({fmt(start)}): {number(start_units)} {unit}")
     if amount is None:
         lines.append("אין תעריף בתוקף, ולכן אין חיוב.")
     else:
@@ -270,35 +356,27 @@ def summary_after_save(
     return "\n".join(lines)
 
 
-# What a held report's period still lacks, by report.missing's gap.
-REPORT_GAPS = {
-    "open": lambda _: "התקופה עדיין פתוחה",
-    "no_meter": lambda meter_type: f"אין מונה {METER_KINDS[meter_type]} פעיל",
-    "no_closing": lambda serial: f"חסרה קריאת סגירה של מונה {serial}",
-    "no_price": lambda meter_type: f"חסר מחיר {METER_KINDS[meter_type]} בתאריך הסגירה",
-}
+def report_gap(meter_type) -> str:
+    """What a held bill report lacks: a price for a meter type on its end reading's date."""
+    return f"חסר מחיר {METER_KINDS[meter_type]} בתאריך קריאת הסוף"
 
 
-def report_gap(gap, named) -> str:
-    return REPORT_GAPS[gap](named)
+def _report_bill(property_name, apartment, start: date, end: date) -> str:
+    return f"דוח החשבון של {property_name} / {apartment} מ־{fmt(start)} עד {fmt(end)}"
 
 
-def _report_period(property_name, apartment, start: date) -> str:
-    return f"דוח התקופה של {property_name} / {apartment} מ־{fmt(start)}"
+def report_sent(property_name, apartment, start: date, end: date, address) -> str:
+    return f"{_report_bill(property_name, apartment, start, end)} נשלח במייל ל־{address}."
 
 
-def report_sent(property_name, apartment, start: date, address) -> str:
-    return f"{_report_period(property_name, apartment, start)} נשלח במייל ל־{address}."
+def report_held(property_name, apartment, start: date, end: date, gaps: list[str]) -> str:
+    bill = _report_bill(property_name, apartment, start, end)
+    return f"{bill} יישלח כשיושלם: {', '.join(gaps)}."
 
 
-def report_held(property_name, apartment, start: date, gaps: list[str]) -> str:
-    period = _report_period(property_name, apartment, start)
-    return f"{period} יישלח כשיושלם: {', '.join(gaps)}."
-
-
-def report_failed(property_name, apartment, start: date, address) -> str:
+def report_failed(property_name, apartment, start: date, end: date, address) -> str:
     return (
-        f"שליחת {_report_period(property_name, apartment, start)} נכשלה. "
+        f"שליחת {_report_bill(property_name, apartment, start, end)} נכשלה. "
         "אנסה לשלוח אותו שוב בפתיחה הראשונה של הצ׳אט מחר; אם זה חוזר, כדאי לבדוק "
         f"שהכתובת {address} אומתה. אחרי האימות אפשר לכתוב כאן שהכתובת אומתה, והדוח יישלח מיד."
     )
@@ -323,11 +401,11 @@ def report_ignore_note(d: date) -> str:
     return f"דוח מתוקן: יש להתעלם מהדוח מיום {fmt(d)}"
 
 
-def report_heading(property_name, apartment, start: date, end: date, closed_on: date) -> list:
+def report_heading(property_name, apartment, start: date, end: date, created: date) -> list:
     return [
         f"{property_name} / {apartment}",
-        f"תקופה: {fmt(start)} - {fmt(end)}",
-        f"תאריך הסגירה: {fmt(closed_on)}",
+        f"חשבון: {fmt(start)} - {fmt(end)}",
+        f"תאריך החשבון: {fmt(created)}",
     ]
 
 
@@ -335,24 +413,393 @@ def report_total(total) -> str:
     return f"סה״כ: {_shekels(total)}"
 
 
-def _report_column(meter_type, figures) -> list[str]:
-    c, unit = figures.consumption, UNITS[meter_type]
+def report_after_prepaid(due) -> str:
+    return f"אחרי תשלום מראש: {_shekels(due)}"
+
+
+def report_exact(due) -> str:
+    """The exact amount due, which the report draws struck through above the rounded amount."""
+    return _shekels(due)
+
+
+def report_to_pay(to_pay: int) -> str:
+    return f"לתשלום: {number(to_pay)} ₪"
+
+
+def tariff_changed_note(meter_type) -> str:
+    return (
+        f"תעריף ה{METER_KINDS[meter_type]} השתנה בין קריאת ההתחלה לקריאת הסוף של החשבון; "
+        "החיוב לפי התעריף בתאריך קריאת הסוף."
+    )
+
+
+def _report_column(line: dict) -> list[str]:
+    meter_type = line["type"]
     return [
-        dated_value(c.opening),
-        dated_value(c.last),
-        f"{number(c.units)} {unit}",
-        price_text(meter_type, figures.price),
-        _shekels(figures.amount),
+        dated_value(line["start"]),
+        dated_value(line["end"]),
+        f"{number(line['units'])} {UNITS[meter_type]}",
+        price_text(meter_type, line["price"]),
+        _shekels(line["amount"]),
     ]
 
 
-def report_table(meters: list[tuple[str, str, object]]) -> list[list[str]]:
-    """The report's rows: a header naming each (type, serial, figures) meter, then one row per
-    figure with a column per meter."""
-    labels = ["קריאת פתיחה", "קריאת סגירה", "צריכה", "תעריף", "עלות"]
-    columns = [_report_column(t, figures) for t, _, figures in meters]
-    header = ["", *[meter_name(t, serial) for t, serial, _ in meters]]
+# The report rows a bill with a prepaid allowance adds: the allowance, and the charge after it.
+REPORT_PREPAID_ROWS = ("תשלום מראש", "לחיוב")
+
+
+def _prepaid_cells(line: dict) -> list[str]:
+    if line["allowance"] is None:
+        return ["—", _shekels(line["amount"])]
+    return [_shekels(line["allowance"]), _shekels(charged(line["amount"], line["allowance"]))]
+
+
+def report_table(lines: list[dict]) -> list[list[str]]:
+    """The report's rows: a header naming each meter of the bill, then one row per figure with a
+    column per meter, the prepaid rows only when a line has an allowance. A line is a bill line
+    whose start and end are readings."""
+    labels = ["קריאת התחלה", "קריאת סוף", "צריכה", "תעריף", "עלות"]
+    columns = [_report_column(line) for line in lines]
+    if any(line["allowance"] is not None for line in lines):
+        labels.extend(REPORT_PREPAID_ROWS)
+        columns = [[*column, *_prepaid_cells(line)] for column, line in zip(columns, lines)]
+    header = ["", *[meter_name(line["type"], line["serial"]) for line in lines]]
     return [header, *[list(row) for row in zip(labels, *columns)]]
+
+
+def _day_month(d: date) -> str:
+    """A date as day/month with no leading zeros, as the owner writes one ("3/11")."""
+    return f"{d.day}/{d.month}"
+
+
+def _bill_line(line: dict) -> list[str]:
+    """One meter's figures on a bill card or reply. A line holds its start and end readings,
+    units, price (None when no tariff prices it), amount and whether a tariff changed inside."""
+    meter_type = line["type"]
+    unit = UNITS[meter_type]
+    charge = "אין חיוב עד שיוזן תעריף" if line["amount"] is None else _shekels(line["amount"])
+    text = (
+        f"{meter_name(meter_type, line['serial'])}: {dated_value(line['start'])} עד "
+        f"{dated_value(line['end'])} · {number(line['units'])} {unit} · "
+        f"{price_text(meter_type, line['price'])} · {charge}"
+    )
+    changed = [tariff_changed_note(meter_type)] if line["tariff_changed"] else []
+    return [text, *_allowance_lines(line), *changed]
+
+
+def _allowance_lines(line: dict) -> list[str]:
+    """A line's prepaid allowance and its charge after it; none when the apartment prepays
+    nothing for the line's type."""
+    if line["allowance"] is None:
+        return []
+    days = (parse_iso(line["end"]["date"]) - parse_iso(line["start"]["date"])).days
+    after = (
+        ""
+        if line["amount"] is None
+        else f" · לחיוב {_shekels(charged(line['amount'], line['allowance']))}"
+    )
+    head = f"בניכוי תשלום מראש ({number(days)} ימים × {prepaid_text(line['prepaid'])} לחודש)"
+    return [f"{head}: {_shekels(line['allowance'])}{after}"]
+
+
+def bill_start_note(meter_type, start: date, billed: bool) -> str:
+    """The line a bill card adds when the start the owner named is not the meter's billing
+    start: the end of its latest bill, or its first reading when it was never billed."""
+    kind = METER_KINDS[meter_type]
+    if billed:
+        return f"החשבון האחרון של ה{kind} הסתיים ב־{_day_month(start)}; החשבון יתחיל משם."
+    return f"ל{kind} אין חשבון קודם; החשבון יתחיל מהקריאה הראשונה, ב־{_day_month(start)}."
+
+
+def bill_left_out(meter_type, serial, since: date | None) -> str:
+    name = meter_name(meter_type, serial)
+    if since is None:
+        return f"{name} לא נכלל: אין לו עדיין קריאה."
+    return f"{name} לא נכלל: לא חויב מאז {fmt(since)}."
+
+
+def _dropped_reading(reading) -> str:
+    return f"{number(reading['value'])} ב־{fmt(parse_iso(reading['date']))}"
+
+
+def bill_runs_back(meter_type, serial, earlier: dict, later: dict) -> str:
+    """A meter left out of a bill because its value runs back from earlier to later with no reset
+    in the stretch, which would bill negative units."""
+    return (
+        f"{meter_name(meter_type, serial)} לא נכלל: הקריאה יורדת מ־{_dropped_reading(earlier)} "
+        f"ל־{_dropped_reading(later)} בלי איפוס. אפשר לתקן אחת מהקריאות, או לסמן איפוס בקריאה "
+        "השנייה, ואז לבקש את החשבון שוב."
+    )
+
+
+def bill_line_runs_back(
+    meter_type, serial, apartment, start: date, end: date, earlier: dict, later: dict
+) -> str:
+    """The refusal of a correction that would leave a saved bill counting negative units."""
+    fall = f"מ־{_dropped_reading(earlier)} ל־{_dropped_reading(later)}"
+    advice = "אפשר לתקן גם את הקריאה השנייה או לסמן בה איפוס, או לבטל קודם את החשבון הזה."
+    return (
+        f"אחרי התיקון {_bill_named(apartment, start, end)} היה סופר את "
+        f"{meter_name(meter_type, serial)} בצריכה שלילית: הקריאה יורדת {fall} בלי איפוס. "
+        f"{advice}"
+    )
+
+
+# A number's separators stay without a stroke: a mark after one makes it no longer a single
+# separator between two digits, and a right-to-left line then splits the number and swaps its
+# halves.
+_BARE_IN_STRUCK = ",."
+
+
+def struck(text: str) -> str:
+    """text drawn struck through, with a combining long stroke on every character but a number's
+    separators."""
+    return "".join(c if c in _BARE_IN_STRUCK else f"{c}\u0336" for c in text)
+
+
+def bill_to_pay_line(due: float, to_pay: int) -> str:
+    """The amount to pay, after the exact amount due struck through when rounding changed it."""
+    rounded = f"{number(to_pay)} ₪"
+    if to_pay == due:
+        return f"לתשלום: {rounded}"
+    return f"לתשלום: {struck(_shekels(due))} {rounded}"
+
+
+def sums_lines(sums: dict) -> list[str]:
+    """sums: the bill's total, due and to_pay, all None while a meter has no price."""
+    if sums["total"] is None:
+        return ["סה״כ יחושב כשיוזנו התעריפים."]
+    after = [] if sums["due"] == sums["total"] else [report_after_prepaid(sums["due"])]
+    return [report_total(sums["total"]), *after, bill_to_pay_line(sums["due"], sums["to_pay"])]
+
+
+def _bill_lines(lines: list[dict], notes: list[str], left_out: list[str], sums) -> list[str]:
+    figures = [text for line in lines for text in _bill_line(line)]
+    return [*notes, *figures, *left_out, *sums_lines(sums)]
+
+
+def bill_card(property_name, apartment, lines: list[dict], notes, left_out, sums):
+    """notes and left_out are worded by bill_start_note and bill_left_out; sums holds the total,
+    due and to_pay, all None while a meter has no price."""
+    title = f"חשבון {property_name} / {apartment}"
+    return title, _bill_lines(lines, notes, left_out, sums)
+
+
+def bill_end_card(meter_type, serial, day: date, before: dict, after: dict):
+    """The question a requested end date between two readings asks; before and after are the
+    readings on each side of it."""
+    title = (
+        f"מונה ה{METER_KINDS[meter_type]}: לכלול עד {_day_month(parse_iso(before['date']))} "
+        f"או עד {_day_month(parse_iso(after['date']))}?"
+    )
+    nearest = f"{dated_value(before)}, {dated_value(after)}"
+    name = meter_name(meter_type, serial)
+    return title, [f"ל{name} אין קריאה ב־{fmt(day)}. הקריאות הקרובות: {nearest}."]
+
+
+def bill_end_labels(before: date, after: date) -> dict[str, str]:
+    return {"before": f"עד {_day_month(before)}", "after": f"עד {_day_month(after)}"}
+
+
+def bill_newer_card(meter_type, serial, since: date | None):
+    """The question for a meter with no reading after its billing start, dated since; None for a
+    meter with no reading at all."""
+    name = meter_name(meter_type, serial)
+    if since is None:
+        title = f"ל{name} אין עדיין קריאה, ולכן אין מה לחייב."
+    else:
+        title = f"ל{name} אין קריאה אחרי {fmt(since)}, ולכן אין מה לחייב."
+    return title, ["יש קריאה חדשה יותר? אפשר לצלם את המונה או להקליד את הקריאה."]
+
+
+def bill_months_invalid(months, least, most) -> str:
+    return f"אפשר לסכם בין {least} ל־{most} חודשים אחורה, ולא {months}. כמה חודשים לסכם?"
+
+
+def bill_saved(property_name, apartment, lines: list[dict], left_out, sums) -> str:
+    head = f"החשבון של {property_name} / {apartment} נשמר."
+    return "\n".join([head, *_bill_lines(lines, [], left_out, sums)])
+
+
+def bill_nothing(apartment, left_out: list[str]) -> str:
+    return "\n".join([f"אין מה לחייב בדירה {apartment}.", *left_out])
+
+
+def bill_no_meters(apartment, meter_types: list[str]) -> str:
+    kinds = " ו".join(METER_KINDS[t] for t in meter_types)
+    return f"לדירה {apartment} אין מונה {kinds}, ולכן אין מה לחייב."
+
+
+def bill_cancelled() -> str:
+    return "החשבון לא נשמר."
+
+
+def bill_raced(apartment) -> str:
+    return (
+        f"בינתיים נשמר חשבון אחר לדירה {apartment}, ולכן החשבון הזה לא נשמר. אפשר לבקש חשבון חדש."
+    )
+
+
+def bill_cancel_card(
+    property_name, apartment, start: date, end: date, created: date, sums, reported: bool
+):
+    """The card confirming the cancel of an apartment's latest bill; sums holds its total, due
+    and to_pay, None while a meter has no price, and reported says the bill's report was
+    emailed."""
+    title = f"לבטל את החשבון של {property_name} / {apartment}?"
+    _, *span = report_heading(property_name, apartment, start, end, created)
+    effect = "הביטול מוחק את החשבון, והחשבון הבא של המונים שבו יתחיל שוב מתחילתו."
+    emailed = ["הדוח שלו כבר נשלח במייל, ולכן יישלח מייל שהחשבון בטל."] if reported else []
+    return title, [*span, *sums_lines(sums), effect, *emailed]
+
+
+def bill_not_latest(meter_type, serial) -> str:
+    return (
+        f"ל{meter_name(meter_type, serial)} נשמר בינתיים חשבון מאוחר יותר, ולכן החשבון לא בוטל. "
+        "אפשר לבטל רק את החשבון האחרון."
+    )
+
+
+def no_bills(apartment) -> str:
+    return f"לדירה {apartment} אין חשבון, ולכן אין מה לבטל."
+
+
+def bill_cancel_raced(apartment) -> str:
+    return f"בינתיים השתנו החשבונות של דירה {apartment}, ולכן החשבון לא בוטל. אפשר לבקש שוב."
+
+
+# The readings list indents with no-break spaces, which a chat line keeps where it would
+# collapse plain ones.
+LIST_INDENT = "\u00a0\u00a0\u00a0"
+NO_METERS = "אין מונים"
+NO_READINGS = "אין קריאות"
+BILL_START_MARK = "תחילת חשבון"
+BILL_END_MARK = "סוף חשבון"
+RESET_MARK = "המונה התאפס"
+LATE_MARK = "לא נכללת בחשבון"
+
+
+def list_meter_line(meter_type, serial, retired_at) -> str:
+    replaced = "" if retired_at is None else f" · הוחלף ב־{fmt(parse_iso(retired_at))}"
+    return f"{LIST_INDENT}{meter_name(meter_type, serial)}{replaced}:"
+
+
+def list_reading_line(reading: dict, marks: list[str]) -> str:
+    noted = "".join(f" · {mark}" for mark in marks)
+    return f"{LIST_INDENT * 2}{fmt(parse_iso(reading['date']))}: {number(reading['value'])}{noted}"
+
+
+def previous_request(text: str, intent) -> str:
+    """The previous request's context line: what was typed, then its intent and arguments."""
+    arguments = intent.model_dump(exclude_none=True, exclude={"intent", "operations"})
+    shown = "; ".join(f"{name}={value}" for name, value in arguments.items())
+    return f"{PREVIOUS_TITLE}: {text}\n{intent.intent}: {shown}"
+
+
+def no_bill_to_update(apartment, meter_types: list) -> str:
+    """meter_types: the requested types no bill of the apartment holds."""
+    kinds = " ו".join(METER_KINDS[t] for t in meter_types)
+    return f"לדירה {apartment} אין חשבון {kinds}, ולכן אין מה לעדכן בו."
+
+
+def bill_up_to_date(apartment) -> str:
+    return f"החשבון האחרון של {apartment} כבר תואם את התעריפים ואת התשלום מראש, ולא נשלח שוב."
+
+
+def bill_not_updated() -> str:
+    return "החשבון לא עודכן."
+
+
+def bill_updated(property_name, apartment) -> str:
+    return f"החשבון של {property_name} / {apartment} עודכן, והדוח המתוקן יישלח."
+
+
+def update_change(label, new, old) -> str:
+    return f"{label}: {new} במקום {old}"
+
+
+def _prepaid_share(bill_line: dict) -> str:
+    """A line's monthly prepaid amount and the allowance it gives the line."""
+    if bill_line["allowance"] is None:
+        return prepaid_text(None)
+    return f"{prepaid_text(bill_line['prepaid'])} לחודש ({_shekels(bill_line['allowance'])})"
+
+
+def _money(amount) -> str:
+    return "—" if amount is None else _shekels(amount)
+
+
+def _yes_no(flag: bool) -> str:
+    return "כן" if flag else "לא"
+
+
+def update_lines(before: dict, after: dict) -> list[str]:
+    """What an update changes in one bill, as its card lists it: each line's price, prepaid
+    amount with its allowance and tariff-change note, then the total and the amount to pay;
+    empty when none changes."""
+    lines = []
+    for bill_line, was in zip(after["meters"], before["meters"], strict=True):
+        meter_type = bill_line["type"]
+        name = meter_name(meter_type, bill_line["serial"])
+        if bill_line["price"] != was["price"]:
+            new, old = (
+                price_text(meter_type, bill_line["price"]),
+                price_text(meter_type, was["price"]),
+            )
+            lines.append(update_change(f"{name} · תעריף", new, old))
+        if _prepaid_share(bill_line) != _prepaid_share(was):
+            label = f"{name} · תשלום מראש"
+            lines.append(update_change(label, _prepaid_share(bill_line), _prepaid_share(was)))
+        if bill_line["tariff_changed"] != was["tariff_changed"]:
+            new, old = (_yes_no(bill_line["tariff_changed"]), _yes_no(was["tariff_changed"]))
+            lines.append(update_change(f"{name} · תעריף השתנה בתוך התקופה", new, old))
+    if after["total"] != before["total"]:
+        lines.append(update_change("סה״כ", _money(after["total"]), _money(before["total"])))
+    if after["to_pay"] != before["to_pay"]:
+        new = "—" if after["to_pay"] is None else f"{number(after['to_pay'])} ₪"
+        old = "—" if before["to_pay"] is None else f"{number(before['to_pay'])} ₪"
+        lines.append(update_change("לתשלום", new, old))
+    return lines
+
+
+def bill_update_card(property_name, apartment, changes: list):
+    """changes: (before, after) of each bill the update changes."""
+    title = f"לעדכן את החשבון של {property_name} / {apartment} ולשלוח אותו שוב?"
+    lines = []
+    for before, after in changes:
+        lines.append(f"החשבון מיום {fmt(parse_iso(stamp_day(after['created'])))}:")
+        lines.extend(update_lines(before, after))
+    return title, lines
+
+
+def bill_kept() -> str:
+    return "החשבון לא בוטל."
+
+
+def bill_voided(property_name, apartment, start: date, end: date) -> str:
+    return f"החשבון של {property_name} / {apartment} מ־{fmt(start)} עד {fmt(end)} בוטל."
+
+
+def bill_void_sent(address) -> str:
+    return f"נשלח מייל ל־{address} שהחשבון בטל."
+
+
+def bill_void_failed(address) -> str:
+    return (
+        f"שליחת המייל על ביטול החשבון ל־{address} נכשלה. "
+        "כדאי להודיע בעצמך למי שקיבל את הדוח שלו שהחשבון בטל."
+    )
+
+
+def bill_void_email(
+    property_name, apartment, start: date, end: date, created: date, to_pay: int
+) -> str:
+    """to_pay is the cancelled bill's amount to pay; a bill is reported, and so voided by email,
+    only once every line is priced."""
+    return (
+        f"החשבון של {property_name} / {apartment} מ־{fmt(start)} עד {fmt(end)}, מיום "
+        f"{fmt(created)}, על סך {number(to_pay)} ₪, בוטל.\nיש להתעלם מהדוח שנשלח עליו."
+    )
 
 
 def link_property(meter_type, serial, serial_uncertain, property_names):
@@ -395,9 +842,9 @@ def new_name(field, typed) -> str:
 EXPLANATIONS = {
     "property": 'כתובת הנכס, למשל "לאונר 18". אם הנכס כבר קיים, אפשר לכתוב את הכתובת שלו.',
     "apartment": 'מזהה הדירה הוא מספר הדירה, או זיהוי מילולי לפי בחירתך, למשל "דירה קדמית".',
-    "period": (
-        "מהיום הזה מחושבת התקופה הראשונה של הדירה, וממנו נספרים החודשים שלה. "
-        "אפשר לבחור באחד הכפתורים או לכתוב תאריך."
+    "hint": (
+        "כל כמה חודשים בדרך כלל מפיקים חשבון לדירה. כשמונה לא חויב זמן רב יותר, "
+        "אציע להפיק חשבון. אפשר לבחור באחד הכפתורים או לכתוב מספר חודשים בין 1 ל־24."
     ),
     "tariffs": (
         "אלה המחירים לקוט״ש חשמל ולקוב מים, כולל מע״מ, שלפיהם יחושב החיוב מהתאריך שבכרטיס. "
@@ -430,10 +877,10 @@ def tariffs_ask():
 
 
 def tariffs_card(
-    prices: dict, effective: date, from_close: bool, from_statement: bool, ex_vat: dict | None
+    prices: dict, effective: date, from_bill: bool, from_statement: bool, ex_vat: dict | None
 ):
-    """prices and ex_vat map a meter type to its price; from_close marks an effective date taken
-    from a period's closing date; from_statement marks a card read from a statement photo. The
+    """prices and ex_vat map a meter type to its price; from_bill marks an effective date taken
+    from a bill line's end date; from_statement marks a card read from a statement photo. The
     lines follow METER_KINDS, whatever order a stored map holds its keys in."""
     if ex_vat is None:
         lines = [price_text(t, prices[t]) for t in METER_KINDS if t in prices]
@@ -443,7 +890,7 @@ def tariffs_card(
         lines.append(
             "המחירים בחשבון אינם כוללים מע״מ, ולכן לא יישמרו. אפשר להקליד את התעריפים כולל מע״מ."
         )
-    reason = " (תאריך קריאת הסגירה)" if from_close else ""
+    reason = " (תאריך הסוף של חשבון)" if from_bill else ""
     lines.append(f"בתוקף מ־{fmt(effective)}{reason}")
     title = "תעריפים מחשבון קודם" if from_statement else "תעריפים"
     return title, lines
@@ -455,7 +902,7 @@ def tariffs_saved(effective: date) -> str:
 
 def tariffs_not_missing() -> str:
     return (
-        "כל התקופות הסגורות כבר מתומחרות, ולכן בקשת התעריפים בוטלה. "
+        "כל החשבונות כבר מתומחרים, ולכן בקשת התעריפים בוטלה. "
         "תעריפים חדשים אפשר להקליד בכל עת, והם יחולו מהיום."
     )
 
@@ -464,27 +911,23 @@ def tariffs_cancelled() -> str:
     return "התעריפים לא נשמרו."
 
 
-def link_period(apartment, property_name, months):
+def every_months(months: int) -> str:
+    if months == 1:
+        return "כל חודש"
+    if months == 2:
+        return "כל חודשיים"
+    return f"כל {months} חודשים"
+
+
+def link_hint(apartment, property_name):
     return (
-        f"מאיזה תאריך להתחיל את התקופה של {property_name} / {apartment}?",
-        [f"התקופה {months_phrase(months)}.", "אפשר לבחור, או לכתוב תאריך או אורך אחרים."],
+        f"כל כמה חודשים בדרך כלל מפיקים חשבון ל{property_name} / {apartment}?",
+        ["אפשר לבחור, או לכתוב מספר חודשים."],
     )
 
 
-START_LABELS = {"start_today": "{} (היום)", "start_month": "{} (תחילת חודש)"}
-
-
-def start_labels(starts: dict[str, str]) -> dict[str, str]:
-    """Labels of the period-start options, keyed like starts (option id -> ISO date)."""
-    return {o: START_LABELS[o].format(fmt_day_month(parse_iso(d))) for o, d in starts.items()}
-
-
-def reading_after_period(end: date) -> str:
-    return f"התאריך אחרי סוף התקופה ב־{fmt(end)}. מה תאריך הקריאה?"
-
-
-def reading_in_closed_period(start: date) -> str:
-    return f"התאריך בתוך התקופה הסגורה מ־{fmt(start)}. קריאה נוספת מתוכה תצרף אליה את המונה."
+def hint_line(months: int) -> str:
+    return f"הצעה להפיק חשבון: {every_months(months)}"
 
 
 def link_confirm(
@@ -497,12 +940,15 @@ def link_confirm(
     value,
     value_uncertain,
     d: date,
+    sent_day: bool,
     alternatives,
     position,
-    period_start: date,
-    months,
+    hint_months,
+    prepaid,
     replaced_serial,
 ):
+    """hint_months and prepaid are None when the apartment exists, since its hint and amounts
+    are set already."""
     title, reading_lines = reading_card(
         meter_type,
         serial,
@@ -511,6 +957,7 @@ def link_confirm(
         value,
         value_uncertain,
         d,
+        sent_day,
         alternatives,
         position,
     )
@@ -519,48 +966,14 @@ def link_confirm(
         lines.append(f"נכס חדש: {property_name}")
     if apartment_new:
         lines.append(f"דירה חדשה: {apartment}")
-    # A reading dated on the period's start shows its date once, on the opening line.
-    if d == period_start:
-        reading_lines.remove(DATE_LINE.format(fmt(d)))
-    lines += [*reading_lines, f"קריאת פתיחה לתקופה מ־{fmt(period_start)} {months_phrase(months)}"]
+    lines += reading_lines
+    if hint_months is not None:
+        lines.append(hint_line(hint_months))
+    if prepaid is not None:
+        lines.append(prepaid_line(prepaid))
     if replaced_serial is not None:
         lines.append(f"המונה {replaced_serial} יוחלף במונה הזה ויסומן כלא פעיל.")
     return f"סיכום לפני שמירה: {title}", lines
-
-
-def missing_photos(apartment, meters: list[tuple[str, str]]) -> str:
-    names = ", ".join(meter_name(meter_type, serial) for meter_type, serial in meters)
-    return f"לסגירת התקופה של {apartment} חסרה קריאה של {names}. אפשר לצלם אותו."
-
-
-def close_waiting(apartment, meters: list[tuple[str, str]]):
-    return f"סגירת התקופה של {apartment} ממתינה לצילום", [missing_photos(apartment, meters)]
-
-
-def closing_lines(closing: list[tuple[str, str, int, date]]) -> list[str]:
-    return [
-        f"{meter_name(meter_type, serial)} · קריאת סגירה {number(value)} ({fmt(d)})"
-        for meter_type, serial, value, d in closing
-    ]
-
-
-def close_card(apartment, start: date, closing: list[tuple[str, str, int, date]]):
-    return f"סגירת התקופה של {apartment} (מ־{fmt(start)})", closing_lines(closing)
-
-
-def closed(
-    apartment, closed_on: date, next_start: date | None, closing: list[tuple[str, str, int, date]]
-) -> str:
-    text = f"התקופה של {apartment} נסגרה ב־{fmt(closed_on)}."
-    if next_start is None:
-        text += " הדירה ריקה; תקופה חדשה תיפתח עם הצילום הבא של מונה שלה."
-    else:
-        text += f" נפתחה תקופה חדשה מ־{fmt(next_start)}."
-    return "\n".join([text, *closing_lines(closing)])
-
-
-def period_opened(apartment, start: date, months) -> str:
-    return f"נפתחה תקופה חדשה ל{apartment} מ־{fmt(start)} {months_phrase(months)}."
 
 
 def property_label(name) -> str:
@@ -575,10 +988,6 @@ def reading_label(meter_type, serial, d: date) -> str:
     return f"קריאה של {meter_name(meter_type, serial)} מ־{fmt(d)}"
 
 
-def period_label(apartment, start: date) -> str:
-    return f"התקופה של {apartment} מ־{fmt(start)}"
-
-
 def tariff_label(effective: date) -> str:
     return f"התעריף מ־{fmt(effective)}"
 
@@ -587,31 +996,68 @@ def change_line(record_label, field_label, old, new) -> str:
     return f"{record_label} · {field_label}: {new} במקום {old}"
 
 
+# A stretch whose later reading is lower than its earlier one, with no reset between: no
+# consumption, but a sign that a reading's value or date is wrong.
+READINGS_RUN_BACK = "הקריאות יורדות, אין צריכה תקינה"
+
+
 def _figures_text(meter_type, figures) -> str:
-    """A meter's consumption in a period, final or so far, and its charge."""
+    """A stretch's units and charge; None is a meter with no unbilled use."""
     if figures is None:
-        return "אין קריאה בתקופה"
+        return "אין צריכה שלא חויבה"
+    if figures.units < 0:
+        return READINGS_RUN_BACK
     unit = UNITS[meter_type]
-    parts = [f"{number(figures.consumption.units)} {unit}"]
+    parts = [f"{number(figures.units)} {unit}"]
     parts.append("אין חיוב" if figures.amount is None else f"חיוב {_shekels(figures.amount)}")
+    if figures.allowance is not None:
+        parts.append(f"בניכוי תשלום מראש {_shekels(figures.allowance)}")
     return ", ".join(parts)
 
 
-def priced_line(property_name, apartment, meter_type, serial, start: date, figures) -> str:
-    """One meter's period as a tariff now prices it."""
+def _stretch(billed: bool, start: date) -> str:
+    return f"החשבון מ־{fmt(start)}" if billed else f"הצריכה שלא חויבה מ־{fmt(start)}"
+
+
+def priced_line(
+    property_name, apartment, meter_type, serial, start: date, billed: bool, figures
+) -> str:
+    """One meter's stretch, a bill's line when billed, else its unbilled use, as the tariffs now
+    price it."""
     return (
         f"{property_name} / {apartment} · {meter_name(meter_type, serial)}, "
-        f"התקופה מ־{fmt(start)}: {_figures_text(meter_type, figures)}"
+        f"{_stretch(billed, start)}: {_figures_text(meter_type, figures)}"
     )
 
 
+def _side(label, start: date | None, meter_type, figures) -> str:
+    since = "" if figures is None or start is None else f"מ־{fmt(start)}, "
+    return f"{label}: {since}{_figures_text(meter_type, figures)}"
+
+
 def figure_line(
-    property_name, apartment, meter_type, serial, start: date, before_type, before, after
+    property_name,
+    apartment,
+    meter_type,
+    serial,
+    start: date,
+    before_start: date | None,
+    billed: bool,
+    before_type,
+    before,
+    after,
 ) -> str:
-    """One meter's period whose figures a correction changes; before and after are its Figures,
-    each worded in the units of that side's meter type."""
-    now = priced_line(property_name, apartment, meter_type, serial, start, after)
-    return f"{now} (במקום {_figures_text(before_type, before)})"
+    """One meter's stretch whose figures a correction changes, a line each for before and after
+    the change; before and after are its Figures, each worded in the units of that side's meter
+    type, and before_start is None when the meter had no stretch before."""
+    stretch = "החשבון" if billed else "הצריכה שלא חויבה"
+    return "\n".join(
+        [
+            f"{property_name} / {apartment} · {meter_name(meter_type, serial)}, {stretch}:",
+            _side("לפני התיקון", before_start, before_type, before),
+            _side("אחרי התיקון", start, meter_type, after),
+        ]
+    )
 
 
 def correction_card(lines: list[str]):
@@ -636,17 +1082,6 @@ def card_changed() -> str:
 
 def card_gone() -> str:
     return "הרשומה שהכרטיס הזה נשען עליה כבר לא קיימת, ולכן הוא בוטל. אפשר לכתוב את הבקשה מחדש."
-
-
-def period_already_closed(apartment, start: date) -> str:
-    return (
-        f"התקופה של {apartment} מ־{fmt(start)} כבר נסגרה, ולכן הכרטיס בוטל. "
-        f'כדי לסגור את התקופה הבאה אפשר לכתוב "סגור את התקופה של {apartment}".'
-    )
-
-
-def period_already_open(apartment) -> str:
-    return f"ב{apartment} כבר יש תקופה פתוחה, ולכן הכרטיס בוטל. אפשר לכתוב בהודעה חדשה מה לשנות בה."
 
 
 def correction_replaced() -> str:
@@ -698,66 +1133,6 @@ def live_meter_exists(meter_type, apartment) -> str:
     )
 
 
-def reassign_uncovered(apartment, days: list[date]) -> str:
-    shown = ", ".join(fmt(d) for d in days)
-    return (
-        f"לדירה {apartment} אין תקופה שמכסה את הקריאות מ־{shown}, ולכן התיקון לא נשמר. "
-        "קריאה לפני התקופה הראשונה: אפשר להקדים קודם את תחילת התקופה של הדירה. "
-        "קריאה אחרי שהדירה פונתה: אפשר לבטל קודם את הפינוי. אחר כך מתקנים שוב."
-    )
-
-
-def reopen_refused(apartment, start: date) -> str:
-    return (
-        f"התיקון היה פותח מחדש את התקופה של {apartment} מ־{fmt(start)}, "
-        "אבל התקופה שאחריה כבר נסגרה, ולכן הוא לא נשמר. "
-        "אפשר לפתוח קודם את התקופה שאחריה, ואז לתקן שוב."
-    )
-
-
-def closed_on_follows_readings(apartment, start: date) -> str:
-    return (
-        f"תאריך הסגירה של התקופה של {apartment} מ־{fmt(start)} נקבע לפי קריאות הסגירה, "
-        "ולכן התיקון לא נשמר. אפשר לתקן את התאריך של קריאת הסגירה, לבחור קריאה אחרת לסגירה, "
-        "לבטל את הסגירה כדי לפתוח מחדש את התקופה, או לבקש לסגור תקופה פתוחה."
-    )
-
-
-def closing_row_opens_its_period(apartment, start: date) -> str:
-    return (
-        f"התקופה של {apartment} מ־{fmt(start)} נסגרת באותה קריאה שפותחת אותה, ולכן הקריאה לא יכולה "
-        "לפתוח גם את התקופה הבאה, והתיקון לא נשמר. אפשר לפתוח מחדש את התקופה במקום זה."
-    )
-
-
-def vacate_open_period(apartment) -> str:
-    return (
-        f"התקופה של {apartment} עדיין פתוחה, ולכן התיקון לא נשמר. "
-        "אפשר לכתוב שהדירה התפנתה, והתקופה תיסגר."
-    )
-
-
-def vacate_next_closed(apartment, start: date) -> str:
-    return (
-        f"התקופה של {apartment} מ־{fmt(start)} כבר נסגרה, ולכן אי אפשר לסמן שהדירה ריקה לפניה. "
-        "אפשר לפתוח אותה מחדש, ואז לתקן שוב."
-    )
-
-
-def vacate_next_holds_readings(apartment, start: date) -> str:
-    return (
-        f"בתקופה של {apartment} מ־{fmt(start)} כבר יש קריאות, ולכן אי אפשר לסמן שהדירה ריקה. "
-        "אפשר למחוק קודם את הקריאות האלה, ואז לתקן שוב."
-    )
-
-
-def period_not_deletable(apartment, start: date) -> str:
-    return (
-        f"אי אפשר למחוק את התקופה של {apartment} מ־{fmt(start)}. "
-        "אפשר לפתוח מחדש תקופה שנסגרה בטעות, או לתקן את התאריך שבו היא מתחילה."
-    )
-
-
 def apartment_holds_meters(name, meters: list[str]) -> str:
     return (
         f"בדירה {name} יש עדיין {', '.join(meters)}, ולכן היא לא נמחקה. "
@@ -786,80 +1161,8 @@ def duplicate_tariff(effective: date) -> str:
     )
 
 
-def periods_overlap(apartment, start: date) -> str:
-    return (
-        f"התקופה של {apartment} מ־{fmt(start)} הייתה חופפת לתקופה סמוכה, ולכן התיקון לא נשמר. "
-        "אפשר לתקן קודם את התאריכים של התקופה הסמוכה, ואז לתקן שוב."
-    )
-
-
-def reading_outside_period(serial, d: date, start: date) -> str:
-    return (
-        f"במונה {serial} הקריאה מ־{fmt(d)} הייתה נספרת בתקופה מ־{fmt(start)}, "
-        "שהתאריך שלה מחוץ לה, ולכן התיקון לא נשמר. אפשר לתקן את התאריך או את התקופה."
-    )
-
-
-def closing_before_opening(serial, start: date) -> str:
-    return (
-        f"במונה {serial} קריאת הסגירה של התקופה מ־{fmt(start)} "
-        "הייתה מקדימה את קריאת הפתיחה שלה, ולכן התיקון לא נשמר. "
-        "אפשר לפתוח מחדש את התקופה, ואז לתקן שוב."
-    )
-
-
-def period_loses_opening(serial, start: date) -> str:
-    return (
-        f"במונה {serial} התקופה מ־{fmt(start)} הייתה נשארת בלי קריאת פתיחה, כי הקריאה הבאה כבר "
-        "פותחת את התקופה שאחריה, ולכן התיקון לא נשמר. אפשר לפתוח מחדש את התקופה, ואז לתקן שוב."
-    )
-
-
-def opening_without_closing(serial, start: date) -> str:
-    return (
-        f"במונה {serial} התקופה מ־{fmt(start)} לא הייתה נסגרת לפני שנפתחת התקופה הבאה, "
-        "וכך אותן יחידות היו נספרות פעמיים, ולכן התיקון לא נשמר. "
-        "אפשר לפתוח מחדש את התקופה, ואז לתקן שוב."
-    )
-
-
-def reading_stops_counting(serial, d: date, apartment) -> str:
-    return (
-        f"הקריאה של מונה {serial} מ־{fmt(d)} הייתה מפסיקה להיספר בתקופה, ולכן התיקון לא נשמר. "
-        f"אפשר לפתוח מחדש את התקופה האחרונה של {apartment}, ואז לתקן שוב."
-    )
-
-
-def moved_reading_stops_counting(serial, d: date) -> str:
-    return (
-        f"במונה {serial} הקריאה מ־{fmt(d)} לא הייתה נספרת באף תקופה, ולכן התיקון לא נשמר. "
-        "אפשר לתקן את התאריך של הקריאה, או למחוק אותה."
-    )
-
-
-def meter_left_unclosed(serial, start: date) -> str:
-    return (
-        f"למונה {serial} לא הייתה קריאת סגירה בתקופה מ־{fmt(start)}, ואז הקריאות הבאות שלו "
-        "היו נספרות פעמיים, ולכן התיקון לא נשמר. אפשר לפתוח מחדש את התקופה, ואז לתקן שוב."
-    )
-
-
 # The way out of a state two operations of one message reach together and neither alone.
 ONE_PER_MESSAGE = "אפשר לתקן דבר אחד בכל הודעה, ולאשר כל אחד בנפרד."
-
-
-def two_open_periods(apartment) -> str:
-    return (
-        f"התיקון היה משאיר בדירה {apartment} שתי תקופות פתוחות בבת אחת, ולכן לא נשמר. "
-        f"{ONE_PER_MESSAGE}"
-    )
-
-
-def reading_names_missing_period(serial, d: date, start: date, apartment) -> str:
-    return (
-        f"הקריאה של מונה {serial} מ־{fmt(d)} הייתה נשארת מסומנת כגבול של התקופה מ־{fmt(start)}, "
-        f"שלא הייתה קיימת עוד בדירה {apartment}, ולכן התיקון לא נשמר. {ONE_PER_MESSAGE}"
-    )
 
 
 def owner_only() -> str:
@@ -966,13 +1269,6 @@ def correction_too_large(size) -> str:
     )
 
 
-def opening_moved(meter_type, serial, value, d: date, start: date) -> str:
-    return (
-        f"{meter_name(meter_type, serial)} · קריאת הפתיחה {number(value)} ({fmt(d)}) "
-        f"תפתח את התקופה מ־{fmt(start)}"
-    )
-
-
 def merged_display_differs(meter_type, serial, position) -> str:
     return (
         f"שימו לב: ב{meter_name(meter_type, serial)} נשאר המספר {POSITION_NAMES[position]}, "
@@ -986,14 +1282,6 @@ def meter_removed(meter_type, serial) -> str:
 
 def replacement_undone(meter_type, serial) -> str:
     return f"{meter_name(meter_type, serial)} יחזור להיות פעיל."
-
-
-def period_removed(apartment, start: date) -> str:
-    return f"התקופה של {apartment} מ־{fmt(start)} תימחק."
-
-
-def period_reopened(apartment, start: date) -> str:
-    return f"התקופה של {apartment} מ־{fmt(start)} תיפתח מחדש."
 
 
 def reading_removed(label, value) -> str:
@@ -1010,20 +1298,6 @@ def apartment_removed(name) -> str:
 
 def property_removed(name) -> str:
     return f"נכס {name} יימחק."
-
-
-def closing_reading_taken(reading, start: date) -> str:
-    return (
-        f"הקריאה {dated_value(reading)} כבר שייכת לגבול של התקופה מ־{fmt(start)}, "
-        "ולכן התיקון לא נשמר. אפשר לבחור קריאה אחרת לסגירה."
-    )
-
-
-def no_closing_reading(serial, start: date) -> str:
-    return (
-        f"למונה {serial} אין קריאת סגירה בתקופה מ־{fmt(start)}, ולכן התיקון לא נשמר. "
-        "אפשר לבחור קריאה אחרת של המונה לסגירה, או לצלם אותו."
-    )
 
 
 def single_counter_display(serial) -> str:
@@ -1063,39 +1337,49 @@ def welcome(role, account) -> str:
         return f"שלום. החשבון חדש ועדיין ריק.\n{START_HINT}"
     return (
         f"שלום. נוספת כמורשה בחשבון של {account}: אפשר לצלם מונים, לשאול ולתקן נתונים. "
-        f"דוחות התקופה נשלחים במייל ל־{account}."
+        f"דוחות החשבונות נשלחים במייל ל־{account}."
     )
 
 
-def greeting(apartments_past_end: list[tuple[str, date]]) -> str:
+def greeting(unbilled: list[tuple[str, str, date]], today: date) -> str:
+    """unbilled lists (apartment, meter type, billing start) of each meter unbilled past its
+    apartment's hint."""
     lines = [
-        f"התקופה של {name} הסתיימה ב־{fmt(end)}; חסרות קריאות סגירה."
-        for name, end in apartments_past_end
+        f"{name}: מונה ה{METER_KINDS[meter_type]} לא חויב מאז {fmt(start)} "
+        f"({(today - start).days} ימים)."
+        for name, meter_type, start in unbilled
     ]
-    return "\n".join(["ברוך הבא.", *lines, "אפשר לצלם את המונים."])
+    return "\n".join(["ברוך הבא.", *lines, "אפשר לבקש חשבון, או לצלם את המונים."])
 
 
-def which_apartment(names: list[str]) -> str:
-    return "לאיזו דירה? " + ", ".join(names)
+def reminder_subject() -> str:
+    return "תזכורת לסוף החודש: קריאות מונים וחשבונות"
 
 
-def unknown_apartment(name, names: list[str]) -> str:
-    return f"לא מצאתי דירה בשם {name}. אפשר לכתוב אחת מהדירות בחשבון: {', '.join(names)}."
+def reminder_no_reading(property_name, apartment, latest: date) -> str:
+    return f"{property_name} / {apartment}: אין קריאה מאז {fmt(latest)}. כדאי לצלם את המונים."
+
+
+def reminder_declined(property_name, apartment, meter_type, serial, start: date) -> str:
+    return (
+        f"{property_name} / {apartment}: {meter_name(meter_type, serial)} לא חויב מאז "
+        f"{fmt(start)}, וההצעה להפיק חשבון נדחתה."
+    )
+
+
+def reminder_email(lines: list[str]) -> str:
+    return "\n".join(["תזכורת לסוף החודש:", *lines, "אפשר לבקש חשבון בצ׳אט."])
+
+
+def which_place(unknown) -> str:
+    """The place question's title; unknown is the name that matched no apartment, or None."""
+    if unknown is None:
+        return "לאיזו דירה הכוונה?"
+    return f"לא מצאתי דירה בשם {unknown}. לאיזו דירה הכוונה?"
 
 
 def no_apartments() -> str:
     return "אין עדיין דירות. אפשר להתחיל בצילום של מונה."
-
-
-def no_open_period(apartment) -> str:
-    return (
-        f"לדירה {apartment} אין תקופה פתוחה. אפשר לפתוח תקופה חדשה, "
-        f'למשל "פתח ל{apartment} תקופה מהיום".'
-    )
-
-
-def close_cancelled() -> str:
-    return "התקופה לא נסגרה."
 
 
 def options_reply(names: list[str]) -> str:
@@ -1104,9 +1388,9 @@ def options_reply(names: list[str]) -> str:
     if not names:
         return START_HINT
     return (
-        "אני יכול לעזור כך: לקרוא צילום של מונה; לסגור תקופה, "
-        f'למשל "סגור את התקופה של {names[0]}"; לרשום שדירה התפנתה; לשנות תאריך או אורך של '
-        "תקופה; לשמור מחירי חשמל ומים; ולתקן כל נתון שנשמר, "
+        "אני יכול לעזור כך: לקרוא צילום של מונה; להפיק חשבון, "
+        f'למשל "סכם את הצריכה לדירה {names[0]}"; לבטל את החשבון האחרון של דירה; לרשום שדירה '
+        "ריקה; לשמור מחירי חשמל ומים; ולתקן כל נתון שנשמר, "
         f'למשל "הקריאה הקודמת היא 843". הדירות בחשבון: {", ".join(names)}.'
     )
 
@@ -1167,8 +1451,23 @@ def question_cancelled() -> str:
     return "השאלה בוטלה, ודבר לא השתנה."
 
 
+def prepaid_line(prepaid: dict) -> str:
+    """An apartment's monthly prepaid amount per meter type."""
+    return (
+        f"תשלום מראש: חשמל {prepaid_text(prepaid['electricity'])} · "
+        f"מים {prepaid_text(prepaid['water'])}"
+    )
+
+
+def prepaid_text(monthly: int | None) -> str:
+    """A monthly prepaid amount, or that there is none."""
+    return "ללא" if monthly is None else f"{number(monthly)} ₪"
+
+
 def field_value(kind: str, value) -> str:
     """A card field's current value as a question names it; kind is the field's value kind."""
+    if kind == "prepaid":
+        return prepaid_text(value)
     if value is None:
         return EMPTY_VALUE
     if kind in ("date", "future_date", "optional_date"):
@@ -1194,8 +1493,9 @@ FIELD_LABELS = {
     "meter_type": "סוג המונה",
     "property": "הנכס",
     "apartment": "הדירה",
-    "period_start": "תחילת התקופה",
-    "months": "מספר החודשים",
+    "hint_months": "כל כמה חודשים מפיקים חשבון",
+    "prepaid_electricity": "תשלום מראש לחשמל לחודש",
+    "prepaid_water": "תשלום מראש למים לחודש",
     "electricity_price": "מחיר החשמל",
     "water_price": "מחיר המים",
     "resets": "איפוס המונה",
@@ -1203,9 +1503,6 @@ FIELD_LABELS = {
     "retired_at": "תאריך הוצאת המונה משימוש",
     "property_name": "שם הנכס",
     "apartment_name": "שם הדירה",
-    "closed_on": "תאריך הסגירה",
-    "closing": "קריאת סגירה",
-    "vacant": "דירה ריקה",
     "effective_date": "תאריך תחילת התעריף",
     "delegate_address": "כתובת המייל",
     "photo_kind": "סוג התמונה",
@@ -1218,8 +1515,9 @@ FIELD_QUESTIONS = {
     "meter_type": "האם זה מונה מים או מונה חשמל? (רשום: {current})",
     "property": "לאיזה נכס זה שייך? (רשום: {current})",
     "apartment": "לאיזו דירה זה שייך? (רשומה: {current})",
-    "period_start": "מתי התחילה התקופה? (רשום: {current})",
-    "months": "לכמה חודשים התקופה? (רשום: {current})",
+    "hint_months": "כל כמה חודשים בדרך כלל מפיקים חשבון לדירה? (רשום: {current})",
+    "prepaid_electricity": "כמה משלם הדייר מראש לחשמל בכל חודש? (רשום: {current})",
+    "prepaid_water": "כמה משלם הדייר מראש למים בכל חודש? (רשום: {current})",
     "electricity_price": "מה מחיר החשמל לקוט״ש? (רשום: {current})",
     "water_price": "מה מחיר המים לקוב? (רשום: {current})",
     "resets": "האם המונה התאפס בקריאה הזו? (רשום: {current})",
@@ -1227,9 +1525,6 @@ FIELD_QUESTIONS = {
     "retired_at": "מתי הוצא המונה משימוש? (רשום: {current})",
     "property_name": "מה שם הנכס? (רשום: {current})",
     "apartment_name": "מה שם הדירה? (רשום: {current})",
-    "closed_on": "באיזה תאריך נסגרה התקופה? (רשום: {current})",
-    "closing": "איזו קריאה סוגרת את התקופה? (רשומה: {current})",
-    "vacant": "האם הדירה ריקה? (רשום: {current})",
     "effective_date": "מאיזה תאריך התעריף בתוקף? (רשום: {current})",
     "delegate_address": "מה כתובת המייל הנכונה של המורשה? (רשומה: {current})",
     "photo_kind": "האם בתמונה מונה או חשבון קודם? (רשום: {current})",
@@ -1242,8 +1537,9 @@ FIELD_HOW_TO = {
     "meter_type": 'כותבים "מים" או "חשמל".',
     "property": "כותבים את שם הנכס.",
     "apartment": "כותבים את שם הדירה.",
-    "period_start": "כותבים את תאריך תחילת התקופה, גם אם הוא עוד לא הגיע.",
-    "months": "כותבים מספר חודשים בין 1 ל־24.",
+    "hint_months": "כותבים מספר חודשים בין 1 ל־24.",
+    "prepaid_electricity": "כותבים סכום שלם בשקלים, או 0 אם אין תשלום מראש.",
+    "prepaid_water": "כותבים סכום שלם בשקלים, או 0 אם אין תשלום מראש.",
     "electricity_price": "כותבים מחיר בשקלים לקוט״ש, גדול מאפס.",
     "water_price": "כותבים מחיר בשקלים לקוב, גדול מאפס.",
     "resets": 'כותבים "כן" אם המונה התאפס, או "לא" אם לא.',
@@ -1251,9 +1547,6 @@ FIELD_HOW_TO = {
     "retired_at": "כותבים את התאריך שבו הוצא המונה משימוש, או משאירים ריק.",
     "property_name": "כותבים את השם החדש של הנכס.",
     "apartment_name": "כותבים את השם החדש של הדירה.",
-    "closed_on": "כדי לפתוח מחדש תקופה שנסגרה בטעות, מבקשים לבטל את הסגירה.",
-    "closing": "כותבים איזו קריאה סוגרת את התקופה.",
-    "vacant": 'כותבים "כן" אם הדירה ריקה, או "לא" אם לא.',
     "effective_date": "כותבים את התאריך שממנו התעריף בתוקף, גם אם הוא עוד לא הגיע.",
     "delegate_address": "כותבים את כתובת המייל המלאה של המורשה, למשל name@example.com.",
     "photo_kind": 'כותבים "מונה" אם בתמונה מונה, או "חשבון" אם זה חשבון קודם.',

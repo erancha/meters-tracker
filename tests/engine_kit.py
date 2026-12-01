@@ -1,6 +1,6 @@
 """Shared scaffolding for the engine tests: the example meters and statement, a fake model whose
 photos are registered on the fly, an Engine over the moto store with a settable clock, and
-seeding helpers for properties, apartments, periods, meters, readings and tariffs."""
+seeding helpers for properties, apartments, meters, readings and tariffs."""
 
 import hashlib
 import json
@@ -97,15 +97,13 @@ def statement(electricity=0.6432, water=15.62, includes_vat=True, is_statement=T
 NOT_STATEMENT = statement(None, None, is_statement=False)
 
 
-def reading(day, value, opens=None, closes=None):
+def reading(day, value):
     return {
         "date": day,
         "seq": f"{day}T08:00:00",
         "value": value,
         "image_key": "k",
         "recorded_by": ACCOUNT,
-        "opens_period": opens,
-        "closes_period": closes,
         "resets": False,
     }
 
@@ -128,6 +126,7 @@ class Kit:
         self.model = FakeModel(self._photos, list(intents), self._statements)
         with open("config/app.json") as f:
             config = json.load(f)
+        self.default_hint_months = config["default_hint_months"]
         self.engine = Engine(
             self.store,
             self.model,
@@ -175,20 +174,13 @@ class Kit:
         messages, _ = self.engine.load(self.user)
         return [m["image_key"] for m in messages if m["role"] == "user" and m["image_key"]]
 
-    def apartment(
-        self, name="עורף", property_name="הגפן 7", start="2026-09-01", months=2, closed_on=None
-    ):
+    def apartment(self, name="עורף", property_name="הגפן 7", hint_months=None, prepaid=None):
+        """hint_months None takes the configured default; prepaid None means no prepaid amounts,
+        so a bill's figures stay its consumption's cost."""
         prop = self.store.put_property(self.account, property_name)
-        apartment = self.store.put_apartment(self.account, prop["id"], name, start, months)
-        self.period(apartment, start, months, closed_on)
-        return apartment
-
-    def period(self, apartment, start, months=2, closed_on=None):
-        self.store.put_period(
-            self.account,
-            apartment["id"],
-            {"start": start, "months": months, "closed_on": closed_on, "last_reminded_on": None},
-        )
+        hint = self.default_hint_months if hint_months is None else hint_months
+        amounts = {"electricity": None, "water": None} if prepaid is None else prepaid
+        return self.store.put_apartment(self.account, prop["id"], name, hint, amounts)
 
     def meter(self, apartment, serial, meter_type, readings, display_choice=None, retired_at=None):
         self.store.put_meter(
@@ -200,6 +192,7 @@ class Kit:
                 "display_choice": display_choice,
                 "label_hint": None,
                 "retired_at": retired_at,
+                "billed_to": None,
             },
         )
         for r in readings:
@@ -231,9 +224,6 @@ class Kit:
 
     def readings(self, serial):
         return self.store.readings(self.account, serial)
-
-    def periods(self, apartment):
-        return self.store.periods(self.account, apartment["id"])
 
 
 def edits(*changes, target="card") -> IntentResult:
