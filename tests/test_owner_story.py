@@ -52,6 +52,9 @@ from owner_story import (
     WATER_SERIAL,
 )
 
+# The monthly electricity amount the owner types on the link card.
+PREPAID_ELECTRICITY = 250
+
 
 def _electricity(top, label):
     """The story's two-number electricity meter, identified by the label written beside it."""
@@ -157,7 +160,7 @@ def _ask_hint(result):
 
 def _link_electricity(owner):
     """A new two-number meter linked to a new apartment billed every month, its reading dated
-    1/9 and its misread label corrected."""
+    1/9, its misread label corrected and a monthly electricity prepaid amount typed."""
     first = owner.photo(_electricity(OPENING, LABEL_READ))
     _ask_property(owner, first, LABEL_READ)
     both = edits(("property", PROPERTY), ("apartment", APARTMENT))
@@ -176,7 +179,7 @@ def _link_electricity(owner):
         "תחתון: 37,940",
         "תאריך: 01/09/2026",
         "הצעה להפיק חשבון: כל חודש",
-        texts.prepaid_line({"electricity": 250, "water": 150}),
+        texts.prepaid_line({"electricity": None, "water": None}),
     ]
     assert _labelled(card) == [("top", "המספר העליון"), ("bottom", "המספר התחתון")]
     assert card["default"] == "top"
@@ -185,6 +188,11 @@ def _link_electricity(owner):
     assert corrected["kind"] == "link"
     assert LABEL in corrected["title"] and LABEL_READ not in corrected["title"]
     assert corrected["lines"] == card["lines"]
+
+    prepaid = edit("prepaid_electricity", str(PREPAID_ELECTRICITY))
+    prepaid_card = owner.say(f"{PREPAID_ELECTRICITY} לחודש על חשמל", prepaid).snapshot.card
+    typed = texts.prepaid_line({"electricity": PREPAID_ELECTRICITY, "water": None})
+    assert prepaid_card["lines"] == [*card["lines"][:-1], typed]
 
     top = IntentResult(intent="choose_option", name="המספר העליון")
     result = owner.say("העליון", top)
@@ -261,8 +269,8 @@ def _price_by_typing(owner):
     result = owner.choose("confirm")
     assert result.snapshot.card is None
     sent = texts.report_sent(PROPERTY, APARTMENT, FIRST_DAY, TODAY, ACCOUNT)
-    # The new apartment took the usual electricity amount, so the billed line shows its allowance.
-    allowance = billing.allowance(250, FIRST_DAY.isoformat(), TODAY.isoformat())
+    # The owner typed an electricity prepaid amount, so the billed line shows its allowance.
+    allowance = billing.allowance(PREPAID_ELECTRICITY, FIRST_DAY.isoformat(), TODAY.isoformat())
     priced = (
         f"{PROPERTY} / {APARTMENT} · מונה חשמל {LABEL}, החשבון מ־01/09/2026: "
         f"1,332 קוט״ש, חיוב 856.74 ₪, בניכוי תשלום מראש {allowance:,.2f} ₪"

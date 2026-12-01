@@ -15,7 +15,7 @@ from engine_kit import (
     water,
 )
 
-from common import texts
+from common import fields, texts
 from common.engine import AlreadyHandled, Engine
 from common.flows import card_text
 from common.model import IntentResult
@@ -152,16 +152,19 @@ def _on_new_apartment_summary(kit):
 def test_a_new_apartment_shows_and_saves_the_default_prepaid(env, ddb):
     kit = Kit([edit("property", "הגפן 7"), edit("apartment", "עורף")])
     card = _on_new_apartment_summary(kit)
-    defaults = {"electricity": 250, "water": 150}
+    defaults = {t: fields.prepaid_amount(v) for t, v in kit.prepaid_defaults.items()}
     assert texts.prepaid_line(defaults) in card["lines"]
     kit.choose("confirm")
     [apartment] = kit.store.apartments(ACCOUNT)
-    assert (apartment["prepaid_electricity"], apartment["prepaid_water"]) == (250, 150)
+    saved = (apartment["prepaid_electricity"], apartment["prepaid_water"])
+    assert saved == (defaults["electricity"], defaults["water"])
 
 
 def test_prepaid_typed_on_the_link_card_is_saved(env, ddb):
-    kit = Kit([edit("property", "הגפן 7"), edit("apartment", "עורף"), edit("prepaid_water", "0")])
+    typed = [edit("prepaid_electricity", "250"), edit("prepaid_water", "0")]
+    kit = Kit([edit("property", "הגפן 7"), edit("apartment", "עורף"), *typed])
     _on_new_apartment_summary(kit)
+    kit.say("250 לחודש על חשמל")
     card = kit.say("בלי תשלום מראש למים").snapshot.card
     assert texts.prepaid_line({"electricity": 250, "water": None}) in card["lines"]
     kit.choose("confirm")

@@ -127,6 +127,7 @@ class Kit:
         with open("config/app.json") as f:
             config = json.load(f)
         self.default_hint_months = config["default_hint_months"]
+        self.prepaid_defaults = config["prepaid_defaults"]
         self.engine = Engine(
             self.store,
             self.model,

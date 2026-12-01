@@ -24,7 +24,7 @@ record when a correction renames it.
 from common import texts
 from common.billing import apartment_meters
 from common.dates import parse_iso
-from common.fields import PREPAID_FIELDS
+from common.fields import PREPAID_FIELDS, prepaid_amount
 from common.flows import (
     POSITIONS,
     Reply,
@@ -242,7 +242,7 @@ def _begin(engine, item):
         replaced_serial=None,
         hint_months=None,
         default_hint=engine.config["default_hint_months"],
-        prepaid=dict(engine.config["prepaid_defaults"]),
+        prepaid={t: prepaid_amount(v) for t, v in engine.config["prepaid_defaults"].items()},
         near=None,
         accepted_new=[],
     )

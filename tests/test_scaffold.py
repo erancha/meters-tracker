@@ -33,7 +33,7 @@ def test_app_config_values():
         "correction_dropped_photo_days": 7,
         "reading_jump_multiple": 5,
         "reading_jump_ceiling_per_day": {"water": 10, "electricity": 200},
-        "prepaid_defaults": {"electricity": 250, "water": 150},
+        "prepaid_defaults": {"electricity": 0, "water": 0},
     }
 
 

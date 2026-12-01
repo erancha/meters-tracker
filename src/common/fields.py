@@ -159,10 +159,13 @@ def _whole(raw: str) -> int:
     return int(text)
 
 
-def _prepaid(raw: str) -> int | None:
-    """Whole shekels a month; 0 is no prepaid amount."""
-    shekels = _whole(raw)
+def prepaid_amount(shekels: int) -> int | None:
+    """Whole shekels a month as stored; 0 is no prepaid amount."""
     return None if shekels == 0 else shekels
+
+
+def _prepaid(raw: str) -> int | None:
+    return prepaid_amount(_whole(raw))
 
 
 def _non_blank(raw: str) -> str:

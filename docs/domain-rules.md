@@ -56,7 +56,7 @@ through, and the month-end reminder in [Workers](workers.md).
 | `correction_dropped_photo_days`: 7 | `config/app.json` | Days of dropped photos listed |
 | `reading_jump_multiple`: 5 | `config/app.json` | Daily-average multiple that questions a reading |
 | `reading_jump_ceiling_per_day`: 10, 200 | `config/app.json` | Daily use questioned, per type |
-| `prepaid_defaults`: 250, 150 | `config/app.json` | A new apartment's prepaid amounts |
+| `prepaid_defaults`: 0, 0 | `config/app.json` | A new apartment's prepaid amounts; 0 is none |
 | 1 to 24 | `src/common/fields.py` | Months of a hint, and of a bill's span back from today |
 | 100 | `src/common/store.py` | Most rows one correction writes |
 | 4 MiB, JPEG or PNG | `src/handlers/api.py` | Largest accepted photo, after base64 decoding |
