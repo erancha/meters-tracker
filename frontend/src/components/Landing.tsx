@@ -3,7 +3,8 @@
  * (the shared styles/landing.css): one card holding the tab's icon, the app name, a tagline and
  * the running build, a short pitch and three numbered steps, a "יותר" toggle that adds the
  * details, and the Google sign-in button with a toggle under it that explains why signing in with
- * Google is safe; under the card, links to the demo, a WhatsApp invite and the source.
+ * Google is safe; under the card, links to the demo with its length, a WhatsApp invite and the
+ * source.
  */
 import { useEffect, useRef, useState } from "react";
 import { whatsAppInviteUrl } from "../invite";
@@ -126,7 +127,8 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
         {/* The demo is this site's own page: its tab keeps the tie to this one. */}
         <a href={DEMO_PATH} className={`landing-flash ${demoFlashClass() ?? ""}`} target="_blank" rel="opener"
            title={texts.demoHint}>
-          <LinkMark mark={texts.demoMark} />{texts.demo}
+          <LinkMark mark={texts.demoMark} />{texts.demo} ({texts.demoLength}
+          <sup>{texts.demoLengthMark}</sup>)
         </a>
         <a href={whatsAppInviteUrl()} target="_blank" rel="noreferrer">
           <LinkMark mark={texts.inviteMark} />{texts.invite}

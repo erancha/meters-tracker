@@ -68,13 +68,19 @@ describe("Landing", () => {
     const footer = container.querySelector("main.landing > footer.landing-links")!;
     const links = [...footer.querySelectorAll("a")];
     expect(links.map((link) => link.textContent)).toEqual([
-      "▶️הדגמה", "💬הזמנת חברים ב-WhatsApp", "קוד המקור ב-GitHub",
+      "▶️הדגמה (כדקה וחצי*)", "💬הזמנת חברים ב-WhatsApp", "קוד המקור ב-GitHub",
     ]);
     const [demo, invite, source] = links;
     expect(demo).toHaveAttribute("href", "demo.html");
     expect(demo).toHaveAttribute("rel", "opener");
-    // The hint is the demo link's tooltip, so the line holds only the link names.
+    // The hint is the demo link's tooltip, so the line holds only the link names and the demo's
+    // length.
     expect(demo).toHaveAttribute("title", texts.demoHint);
+    // The length is the demo's at its starting speed; the mark points to the hint's line saying so.
+    expect(demo.querySelector("sup")).toHaveTextContent("*");
+    expect(texts.demoHint.split("\n")[1]).toBe(
+      "* ההדגמה מתחילה במהירות כפולה; השעון שבה סופר לפי המהירות הרגילה.",
+    );
     expect(demo.querySelector(".link-mark")).toHaveAttribute("aria-hidden", "true");
     expect(invite).toHaveAttribute("rel", "noreferrer");
     expect(source).toHaveAttribute("href", "https://github.com/erancha/meters-tracker");

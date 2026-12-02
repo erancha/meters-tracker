@@ -3,6 +3,8 @@
 // The day strip's list buttons drop their word on the narrowest phones, keeping the count.
 const SAVED_WORD = "בוצעו";
 const HELD_WORD = "ממתינות";
+// The mark after the demo's length, which the second line of its hint explains.
+const DEMO_LENGTH_MARK = "*";
 
 export const texts = {
   appTitle: "מונים AI",
@@ -60,7 +62,12 @@ export const texts = {
   more: "יותר",
   less: "פחות",
   demo: "הדגמה",
-  demoHint: "ניתן לשנות את המהירות; מומלץ לראות במסך מחשב",
+  // The demo's length at its starting speed, after its name and before the mark the hint's
+  // second line explains.
+  demoLength: "כדקה וחצי",
+  demoLengthMark: DEMO_LENGTH_MARK,
+  demoHint: "ניתן לעצור, לדלג ולשנות את המהירות; מומלץ לראות במסך מחשב\n" +
+    `${DEMO_LENGTH_MARK} ההדגמה מתחילה במהירות כפולה; השעון שבה סופר לפי המהירות הרגילה.`,
   // The marks before the demo and invite links, the same as the invite message's own.
   demoMark: "▶️",
   inviteMark: "💬",
