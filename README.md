@@ -3,12 +3,14 @@
 [![In production](https://img.shields.io/badge/%F0%9F%8C%90-In%20production-brightgreen.svg)](https://dn6u06azerauv.cloudfront.net)
 [![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/License-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE)
 
-A Hebrew chat for a building owner who bills each apartment for the water and electricity it
-uses. The owner sends a photo of a meter; the app reads the serial and the counter, proposes the
-reading, and saves it once the owner confirms. It keeps each meter's history, reports the
-consumption and the charge after every reading, and bills an apartment's meters whenever the owner
-asks, suggesting a bill when one is due. Each deployment runs in its operator's own AWS account
-and serves the owners the operator admits.
+A Hebrew chat for property owners to bill each apartment, whether one in a building or a housing
+unit inside a house, for the water and electricity it uses. The owner takes a photo of a meter,
+or gets one from the tenant, and uploads it to the chat. A Claude or OpenAI vision model reads
+the meter, and the reading is saved once the owner confirms. The app then shows how much was
+used since the previous reading and, once the tariffs are on record, what it costs. A bill, for one
+meter or for both, is made when the owner asks for one or accepts the app's suggestion, and the
+owner gets it as a PDF by email. If the tenant already pays a fixed monthly amount for a utility
+together with the rent, the bill deducts what was prepaid for its period.
 
 **[Walk through a demo chat](https://dn6u06azerauv.cloudfront.net/demo.html)** — an animated
 replay of one owner's story on a phone screen, from linking an apartment's meters to the bill
@@ -33,14 +35,14 @@ beside the app.
 - **Readings that look wrong are questioned**: a second reading on the same day, a value lower
   than the last one (misread, or a reset meter), or a jump far above the meter's usual daily use.
   After each reading the reply shows the consumption since the previous reading and since the
-  meter's last bill, and the charge when prices are on record; prices are typed in the chat or
+  meter's last bill, and the charge when the tariffs are on record; tariffs are typed in the chat or
   read from a photo of a previous statement.
 - **Bills on request.** The owner asks in plain words for a bill of an apartment, for both its
   meters or one, up to any date. Each meter's bill starts where its previous bill ended, so no
   reading is billed twice or skipped. Each meter deducts what the tenant prepays monthly for
   that utility, and the amount to pay is rounded down to a multiple of 10. Once every meter on it
   is priced, the owner gets the bill as a PDF by email. The latest bill can be updated to the
-  current prices and prepaid amounts and sent again, or cancelled; when its PDF was sent, an
+  current tariffs and prepaid amounts and sent again, or cancelled; when its PDF was sent, an
   email says it is void.
 - **Suggested bills.** Each apartment has a usual billing rhythm, two months by default. A
   reading of a meter unbilled for that long or longer offers a bill, and the first visit of a day
