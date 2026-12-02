@@ -128,7 +128,7 @@ def test_an_unpriced_bill_shows_no_deduction_until_a_tariff_prices_it(env, ddb):
     apartment = _both(kit, priced=False)
     kit.store.update_apartment(ACCOUNT, apartment["id"], prepaid_electricity=100, prepaid_water=150)
     card = _bill(kit).snapshot.card
-    assert not any("תשלום מראש" in line for line in card["lines"])
+    assert not any("כלול בשכירות" in line for line in card["lines"])
 
 
 def test_a_bill_with_no_prepaid_still_rounds_down(env, ddb):

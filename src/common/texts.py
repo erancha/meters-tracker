@@ -414,7 +414,7 @@ def report_total(total) -> str:
 
 
 def report_after_prepaid(due) -> str:
-    return f"אחרי תשלום מראש: {_shekels(due)}"
+    return f"אחרי ניכוי הכלול בשכירות: {_shekels(due)}"
 
 
 def report_exact(due) -> str:
@@ -445,7 +445,7 @@ def _report_column(line: dict) -> list[str]:
 
 
 # The report rows a bill with a prepaid allowance adds: the allowance, and the charge after it.
-REPORT_PREPAID_ROWS = ("תשלום מראש", "לחיוב")
+REPORT_PREPAID_ROWS = ("כלול בשכירות", "לחיוב")
 
 
 def _prepaid_cells(line: dict) -> list[str]:
@@ -500,7 +500,7 @@ def _allowance_lines(line: dict) -> list[str]:
         return []
     days = (parse_iso(line["end"]["date"]) - parse_iso(line["start"]["date"])).days
     after = _shekels(charged(line["amount"], line["allowance"]))
-    head = f"בניכוי תשלום מראש ({number(days)} ימים × {prepaid_text(line['prepaid'])} לחודש)"
+    head = f"בניכוי הכלול בשכירות ({number(days)} ימים × {prepaid_text(line['prepaid'])} לחודש)"
     return [f"{head}: {_shekels(line['allowance'])} · לחיוב {after}"]
 
 
@@ -705,7 +705,10 @@ def no_bill_to_update(apartment, meter_types: list) -> str:
 
 
 def bill_up_to_date(apartment) -> str:
-    return f"החשבון האחרון של {apartment} כבר תואם את התעריפים ואת התשלום מראש, ולא נשלח שוב."
+    return (
+        f"החשבון האחרון של {apartment} כבר תואם את התעריפים ואת הסכומים הכלולים בשכירות, "
+        "ולא נשלח שוב."
+    )
 
 
 def bill_not_updated() -> str:
@@ -750,7 +753,7 @@ def update_lines(before: dict, after: dict) -> list[str]:
             )
             lines.append(update_change(f"{name} · תעריף", new, old))
         if _prepaid_share(bill_line) != _prepaid_share(was):
-            label = f"{name} · תשלום מראש"
+            label = f"{name} · כלול בשכירות"
             lines.append(update_change(label, _prepaid_share(bill_line), _prepaid_share(was)))
         if bill_line["tariff_changed"] != was["tariff_changed"]:
             new, old = (_yes_no(bill_line["tariff_changed"]), _yes_no(was["tariff_changed"]))
@@ -1045,7 +1048,7 @@ def _figures_text(meter_type, figures) -> str:
     parts = [f"{number(figures.units)} {unit}"]
     parts.append("אין חיוב" if figures.amount is None else f"חיוב {_shekels(figures.amount)}")
     if _deducts(figures.amount, figures.allowance):
-        parts.append(f"בניכוי תשלום מראש {_shekels(figures.allowance)}")
+        parts.append(f"בניכוי הכלול בשכירות {_shekels(figures.allowance)}")
     return ", ".join(parts)
 
 
@@ -1488,7 +1491,7 @@ def question_cancelled() -> str:
 def prepaid_line(prepaid: dict) -> str:
     """An apartment's monthly prepaid amount per meter type."""
     return (
-        f"תשלום מראש: חשמל {prepaid_text(prepaid['electricity'])} · "
+        f"כלול בשכירות בכל חודש: חשמל {prepaid_text(prepaid['electricity'])} · "
         f"מים {prepaid_text(prepaid['water'])}"
     )
 
@@ -1528,8 +1531,8 @@ FIELD_LABELS = {
     "property": "הנכס",
     "apartment": "הדירה",
     "hint_months": "כל כמה חודשים מפיקים חשבון",
-    "prepaid_electricity": "תשלום מראש לחשמל לחודש",
-    "prepaid_water": "תשלום מראש למים לחודש",
+    "prepaid_electricity": "סכום החשמל הכלול בשכירות לחודש",
+    "prepaid_water": "סכום המים הכלול בשכירות לחודש",
     "electricity_price": "מחיר החשמל",
     "water_price": "מחיר המים",
     "resets": "איפוס המונה",
@@ -1550,8 +1553,8 @@ FIELD_QUESTIONS = {
     "property": "לאיזה נכס זה שייך? (רשום: {current})",
     "apartment": "לאיזו דירה זה שייך? (רשומה: {current})",
     "hint_months": "כל כמה חודשים בדרך כלל מפיקים חשבון לדירה? (רשום: {current})",
-    "prepaid_electricity": "כמה משלם הדייר מראש לחשמל בכל חודש? (רשום: {current})",
-    "prepaid_water": "כמה משלם הדייר מראש למים בכל חודש? (רשום: {current})",
+    "prepaid_electricity": "איזה סכום לחשמל כלול בשכירות בכל חודש? (רשום: {current})",
+    "prepaid_water": "איזה סכום למים כלול בשכירות בכל חודש? (רשום: {current})",
     "electricity_price": "מה מחיר החשמל לקוט״ש? (רשום: {current})",
     "water_price": "מה מחיר המים לקוב? (רשום: {current})",
     "resets": "האם המונה התאפס בקריאה הזו? (רשום: {current})",
@@ -1572,8 +1575,8 @@ FIELD_HOW_TO = {
     "property": "כותבים את שם הנכס.",
     "apartment": "כותבים את שם הדירה.",
     "hint_months": "כותבים מספר חודשים בין 1 ל־24.",
-    "prepaid_electricity": "כותבים סכום שלם בשקלים, או 0 אם אין תשלום מראש.",
-    "prepaid_water": "כותבים סכום שלם בשקלים, או 0 אם אין תשלום מראש.",
+    "prepaid_electricity": "כותבים סכום שלם בשקלים, או 0 אם השכירות אינה כוללת חשמל.",
+    "prepaid_water": "כותבים סכום שלם בשקלים, או 0 אם השכירות אינה כוללת מים.",
     "electricity_price": "כותבים מחיר בשקלים לקוט״ש, גדול מאפס.",
     "water_price": "כותבים מחיר בשקלים לקוב, גדול מאפס.",
     "resets": 'כותבים "כן" אם המונה התאפס, או "לא" אם לא.',

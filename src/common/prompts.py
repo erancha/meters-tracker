@@ -180,8 +180,9 @@ the one on the card). The fields that can change are:
 - apartment: name, hint_months (how many months usually pass between the apartment's bills; the
   app suggests a bill once a meter goes unbilled that long)
 - apartment: property (moves it to another property; the value is that property's id)
-- apartment: prepaid_electricity, prepaid_water (whole shekels the tenant prepays each month for
-  that utility; write 0 for none)
+- apartment: prepaid_electricity, prepaid_water (whole shekels of the monthly rent that cover
+  that utility, which the owner may call included in the rent, "כלול בשכירות", or prepaid,
+  "תשלום מראש"; write 0 for none)
 - reading: value, resets
 - reading: date (the day it was read, YYYY-MM-DD)
 - reading: serial (it belongs to another meter; the value is that meter's serial)
