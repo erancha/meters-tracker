@@ -114,7 +114,7 @@ export const texts = {
   retry: "ניסיון חוזר",
   retried: (time: string) => `נשלח שוב ${time}`,
   loadFailed: "לא הצלחנו לטעון את השיחה. רעננו את הדף ונסו שוב.",
-  composerPlaceholder: "הודעה, או צילום של מונה",
+  composerPlaceholder: "מלל חופשי, או צילום של מונה",
   send: "שליחה",
   attach: "צילום מונה",
   close: "סגירה",
