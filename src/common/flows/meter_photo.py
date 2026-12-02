@@ -279,7 +279,7 @@ def start(
         engine.store.delete_pending(user.email, seq)
         raise
     if statement is not None:
-        return tariffs.from_statement(engine, user, item, statement, reading_date)
+        return tariffs.from_statement(engine, user, item, statement, reading_date, date_is_sent_day)
     _set_read(item, result, reading_date, date_is_sent_day)
     if reopen is not None:
         _log_read(result, item["data"])

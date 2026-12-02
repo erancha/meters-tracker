@@ -252,14 +252,25 @@ the effective date.
   a cancel drops it.
 - **Statement photo.** The card shows the VAT-inclusive prices billed for the apartment's own
   meters and no other detail of the statement, since tariffs belong to the account rather than
-  to one apartment. The row keeps the photo's key. Prices that exclude VAT are shown with no save
-  button until prices are typed.
+  to one apartment. It is effective from the earliest date the statement shows its prices in
+  force: the start of its billing period, else the period's end, else the day it was issued. A
+  statement with no date takes the photo's date, and when that is the day it was sent the card
+  says so and that an earlier date may be typed. While a request for tariffs waits, the card
+  takes the request's bill end date instead when that is earlier than the statement's date.
+  The row keeps the photo's key. Prices that exclude VAT are shown with no save button until
+  prices are typed.
 - **Carry-forward.** A price not given is the one in force on the effective date, recomputed
-  when the date changes. With none in force the type is saved unpriced (null).
+  when the date changes. A date before every saved tariff takes the earliest tariff's prices
+  instead, and the card names that tariff's date: a tariff saved with too late a date is the
+  usual reason a bill finds none in force, and this lets a typed earlier date apply it. With no
+  tariff saved, or one in force that leaves the type unpriced, the type is saved unpriced (null).
+  A card with no price at all says to type the prices or photograph a statement.
 - **Asking.** A saved bill with a line that has no price in force is followed by a card that
   asks for tariffs, with no buttons, effective from the earliest end date of any bill line still
   unpriced; the tariffs card then names that date as a bill's end date until a typed date
-  replaces it. The request never blocks other cards: it shows only when no other card awaits,
+  replaces it. When a saved tariff starts after that date, the request names its date and says
+  an earlier date may be typed to apply it. The request never blocks other cards: it shows
+  only when no other card awaits,
   and typed text reaches it only when no other card awaits and the text is prices or a date
   (moving it to the tariffs card), a cancel (dropping it) or a question; other typed requests pass
   it by. An ordinary save without a tariff only says there is no charge.

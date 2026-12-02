@@ -487,9 +487,10 @@ def test_an_edit_on_a_record_reaches_a_correction_from_a_standby_card(env, ddb):
                 "given": {"electricity": None, "water": None},
                 "prices": {"electricity": None, "water": None},
                 "effective_date": "2026-08-20",
-                "from_bill": True,
+                "date_from": "bill",
                 "source_image_key": None,
                 "ex_vat": None,
+                "carried_from": None,
             },
         },
     )

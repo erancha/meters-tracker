@@ -141,9 +141,9 @@ CARDS = {
     "suggest_bill": _card(
         texts.suggest_bill("electricity", FIRST_DAY, APARTMENT), ["bill", "later"]
     ),
-    "tariffs_ask": _card(texts.tariffs_ask()),
+    "tariffs_ask": _card(texts.tariffs_ask(None)),
     "tariffs": _card(
-        texts.tariffs_card(PRICES, TODAY, True, False, None),
+        texts.tariffs_card(PRICES, TODAY, "bill", False, None, None),
         ["confirm"],
         {"confirm": texts.SAVE_TARIFFS_LABEL},
     ),

@@ -93,19 +93,38 @@ def test_a_price_with_none_in_force_stays_unpriced(env, ddb):
 
 
 def test_a_typed_date_moves_the_effective_date_and_recomputes_the_carried_price(env, ddb):
+    kit = Kit([_prices(electricity_price=0.7), edit("effective_date", "2026-09-15")])
+    kit.tariff("2026-01-01", 0.6, 15)
+    kit.tariff("2026-10-01", 0.6, 20)
+    assert "מים: ₪ 20 לקוב" in card_text(kit.say("חשמל 0.7").snapshot.card)
+    result = kit.say("בתוקף מ-15 בספטמבר")
+    text = card_text(result.snapshot.card)
+    assert "בתוקף מ־15/09/2026" in text and "מים: ₪ 15 לקוב" in text
+    assert "נלקח מהתעריף השמור" not in text
+
+
+def test_a_date_before_every_tariff_carries_the_earliest_one_and_says_so(env, ddb):
     kit = Kit([_prices(electricity_price=0.7), edit("effective_date", START)])
     kit.tariff("2026-10-01", 0.6, 20)
     kit.say("חשמל 0.7")
     result = kit.say("בתוקף מ-1 בספטמבר")
     text = card_text(result.snapshot.card)
-    assert "בתוקף מ־01/09/2026" in text and "מים: אין תעריף" in text
+    assert "בתוקף מ־01/09/2026" in text and "מים: ₪ 20 לקוב" in text
+    assert "מחיר שלא הוזן נלקח מהתעריף השמור, שבתוקף מ־01/10/2026." in text
     kit.choose("confirm")
     assert kit.tariffs()[0] == {
         "effective_date": START,
         "electricity_per_kwh": 0.7,
-        "water_per_m3": None,
+        "water_per_m3": 20,
         "source_image_key": None,
     }
+
+
+def test_a_card_with_no_price_says_how_to_give_one(env, ddb):
+    kit = Kit([_prices()])
+    card = kit.say("תעריפים").snapshot.card
+    assert options(card) == []
+    assert "אין מחירים לשמירה. אפשר להקליד אותם, או לצלם חשבון קודם." in card["lines"]
 
 
 def test_a_carried_price_corrected_while_the_card_waits_shows_it_again(env, ddb):
@@ -157,12 +176,21 @@ def test_statement_photo_shows_its_tariffs_and_saves_them_with_the_photo(env, dd
         "חשמל: ₪ 0.6432 לקוט״ש",
         "מים: ₪ 15.62 לקוב",
         "כולל מע״מ.",
-        "בתוקף מ־29/10/2026",
+        "בתוקף מ־29/10/2026 (יום שליחת התמונה)",
+        "אם התעריפים בתוקף מתאריך מוקדם יותר, אפשר לכתוב אותו.",
     ]
     kit.choose("confirm")
     row = _row(kit)
     assert (row["electricity_per_kwh"], row["water_per_m3"]) == (0.6432, 15.62)
     assert row["source_image_key"] == kit.photo_keys()[0]
+
+
+def test_a_statement_takes_effect_from_the_date_it_shows(env, ddb):
+    kit = Kit()
+    card = kit.send_statement(statement(in_force_on="2026-07-15")).snapshot.card
+    assert "בתוקף מ־15/07/2026 (לפי התאריך בחשבון)" in card["lines"]
+    kit.choose("confirm")
+    assert _row(kit)["effective_date"] == "2026-07-15"
 
 
 def test_statement_without_vat_is_not_saved_until_prices_are_typed(env, ddb):
@@ -246,6 +274,25 @@ def test_a_bill_without_a_tariff_asks_for_tariffs(env, ddb):
         ["אפשר להקליד אותם, או לצלם חשבון קודם."],
     )
     assert options(card) == []
+
+
+def test_a_tariff_saved_too_late_is_offered_for_an_earlier_bill(env, ddb):
+    """A statement saved as of the day its photo was sent leaves an earlier bill unpriced: the
+    request names that tariff, and a typed earlier date carries its prices to a savable card."""
+    kit = Kit([_bill_intent(), edit("effective_date", "2025-11-02")], today=date(2026, 11, 2))
+    _billable(kit)
+    kit.tariff("2026-11-02", 0.6432, 15.62)
+    card = _bill(kit).snapshot.card
+    assert card["kind"] == "tariffs_ask"
+    assert card["lines"][0] == (
+        "התעריף השמור בתוקף רק מ־02/11/2026. כדי להחיל אותו גם לפני כן, אפשר לכתוב מאיזה תאריך."
+    )
+    card = kit.say("התעריפים בתוקף מלפני שנה").snapshot.card
+    assert options(card) == ["confirm"]
+    assert "חשמל: ₪ 0.6432 לקוט״ש" in card["lines"]
+    result = kit.choose("confirm")
+    assert [t["effective_date"] for t in kit.tariffs()] == ["2025-11-02", "2026-11-02"]
+    assert result.snapshot.tariffs_missing is False
 
 
 def test_a_bill_with_a_tariff_in_force_asks_nothing(env, ddb):
@@ -422,6 +469,24 @@ def test_a_statement_takes_the_earliest_unpriced_bill_end(env, ddb):
     _earlier_bill(kit)
     card = kit.send_statement().snapshot.card
     assert f"בתוקף מ־28/10/2026 {FROM_BILL}" in card_text(card)
+
+
+def test_a_statement_dated_before_the_unpriced_bill_end_keeps_its_own_date(env, ddb):
+    kit = Kit([_bill_intent()], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
+    card = kit.send_statement(statement(in_force_on="2026-10-03")).snapshot.card
+    assert "בתוקף מ־03/10/2026 (לפי התאריך בחשבון)" in card["lines"]
+    result = kit.choose("confirm")
+    assert result.snapshot.tariffs_missing is False
+
+
+def test_a_statement_dated_after_the_unpriced_bill_end_takes_the_bill_end(env, ddb):
+    kit = Kit([_bill_intent()], today=date(2026, 11, 2))
+    _billable(kit)
+    _bill(kit)
+    card = kit.send_statement(statement(in_force_on="2026-11-01")).snapshot.card
+    assert f"בתוקף מ־31/10/2026 {FROM_BILL}" in card_text(card)
 
 
 def test_a_statement_replaces_a_waiting_tariffs_card(env, ddb):

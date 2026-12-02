@@ -58,7 +58,13 @@ that utility.
 
 When a utility has several tariffs, the price is the one billed for the apartment's own meters
 (for water, usually the high tariff), not another tariff line such as a lower tariff for yard
-maintenance."""
+maintenance.
+
+Report in_force_on, the earliest date the statement shows the prices you report were in force, as
+YYYY-MM-DD: the first day of its billing period when written; else the last day of that period
+("עד 3/10/2026" gives 2026-10-03); else the date the statement was issued. Israeli statements
+write dates day first: 24/09/26 is 2026-09-24. When the statement shows several periods, take
+the earliest. Leave it null when the statement shows no date."""
 
 CLASSIFY = f"""You classify one Hebrew chat message from a property manager into exactly one intent.
 The user writes Hebrew. Fill only the fields the intent needs and leave the rest null. The message

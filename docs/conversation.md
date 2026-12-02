@@ -29,7 +29,7 @@ would otherwise be saved as today's reading.
 
 - **Statement.** A photo with no known meter type and no serial is read again as a previous
   statement; a statement becomes a tariffs card (see [Tariffs](domain-rules.md#tariffs)), dated
-  like a reading.
+  from the earliest date it shows, else like a reading.
 - **Not a meter.** Any other photo of an unknown type and an unknown serial is answered as
   "no meter found" and nothing is kept.
 - **Unreadable.** A missing or unreadable serial asks for a retake. A value the model could not

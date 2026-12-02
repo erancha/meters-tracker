@@ -79,12 +79,14 @@ class MeterReadingResult(BaseModel):
 
 class StatementResult(BaseModel):
     """The tariffs read from a photo of a previous statement. Prices are per kWh and per m3 in
-    shekels."""
+    shekels; in_force_on is the earliest date the statement shows those prices in force, as
+    YYYY-MM-DD, None when it shows no date."""
 
     is_statement: bool
     electricity_per_kwh: float | None
     water_per_m3: float | None
     includes_vat: bool
+    in_force_on: str | None
 
 
 class Operation(BaseModel):

@@ -413,7 +413,8 @@ def test_a_statement_photo_shows_its_tariffs_and_a_cancel_drops_them(env, ddb):
         "חשמל: ₪ 0.6432 לקוט״ש",
         "מים: ₪ 15.62 לקוב",
         "כולל מע״מ.",
-        "בתוקף מ־29/10/2026",
+        "בתוקף מ־29/10/2026 (יום שליחת התמונה)",
+        "אם התעריפים בתוקף מתאריך מוקדם יותר, אפשר לכתוב אותו.",
     ]
     result = owner.say(CANCEL, IntentResult(intent="reject"))
     assert _texts(result) == [texts.tariffs_cancelled()]

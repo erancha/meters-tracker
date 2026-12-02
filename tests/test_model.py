@@ -194,6 +194,7 @@ def _statement():
         electricity_per_kwh=0.6432,
         water_per_m3=15.62,
         includes_vat=True,
+        in_force_on="2026-09-01",
     )
 
 

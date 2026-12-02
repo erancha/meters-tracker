@@ -85,12 +85,15 @@ UNKNOWN = MeterReadingResult(
 )
 
 
-def statement(electricity=0.6432, water=15.62, includes_vat=True, is_statement=True):
+def statement(
+    electricity=0.6432, water=15.62, includes_vat=True, is_statement=True, in_force_on=None
+):
     return StatementResult(
         is_statement=is_statement,
         electricity_per_kwh=electricity,
         water_per_m3=water,
         includes_vat=includes_vat,
+        in_force_on=in_force_on,
     )
 
 

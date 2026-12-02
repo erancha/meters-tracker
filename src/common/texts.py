@@ -874,26 +874,57 @@ def price_text(meter_type, price) -> str:
     return f"{METER_KINDS[meter_type]}: ₪ {shown} ל{UNITS[meter_type]}"
 
 
-def tariffs_ask():
-    return "חסרים תעריפים", ["אפשר להקליד אותם, או לצלם חשבון קודם."]
+TARIFFS_HOW = "אפשר להקליד אותם, או לצלם חשבון קודם."
+
+# Where a tariffs card's effective date came from -> the reason the card gives beside it.
+TARIFF_DATE_REASONS = {
+    "bill": " (תאריך הסוף של חשבון)",
+    "statement": " (לפי התאריך בחשבון)",
+    "sent_day": " (יום שליחת התמונה)",
+    None: "",
+}
+
+
+def tariffs_ask(later: date | None):
+    """later is the effective date of the earliest saved tariff when every saved tariff starts
+    after the date the request needs prices for, else None."""
+    lines = [TARIFFS_HOW]
+    if later is not None:
+        lines.insert(
+            0,
+            f"התעריף השמור בתוקף רק מ־{fmt(later)}. "
+            "כדי להחיל אותו גם לפני כן, אפשר לכתוב מאיזה תאריך.",
+        )
+    return "חסרים תעריפים", lines
 
 
 def tariffs_card(
-    prices: dict, effective: date, from_bill: bool, from_statement: bool, ex_vat: dict | None
+    prices: dict,
+    effective: date,
+    date_from: str | None,
+    from_statement: bool,
+    ex_vat: dict | None,
+    carried_from: date | None,
 ):
-    """prices and ex_vat map a meter type to its price; from_bill marks an effective date taken
-    from a bill line's end date; from_statement marks a card read from a statement photo. The
-    lines follow METER_KINDS, whatever order a stored map holds its keys in."""
+    """prices and ex_vat map a meter type to its price; date_from names where the effective date
+    came from (a key of TARIFF_DATE_REASONS); from_statement marks a card read from a statement
+    photo; carried_from is the effective date of the later tariff a price was carried from, None
+    when none was. The lines follow METER_KINDS, whatever order a stored map holds its keys in."""
     if ex_vat is None:
         lines = [price_text(t, prices[t]) for t in METER_KINDS if t in prices]
         lines.append("כולל מע״מ.")
+        if all(price is None for price in prices.values()):
+            lines.append(f"אין מחירים לשמירה. {TARIFFS_HOW}")
     else:
         lines = [price_text(t, ex_vat[t]) + " (בלי מע״מ)" for t in METER_KINDS if t in ex_vat]
         lines.append(
             "המחירים בחשבון אינם כוללים מע״מ, ולכן לא יישמרו. אפשר להקליד את התעריפים כולל מע״מ."
         )
-    reason = " (תאריך הסוף של חשבון)" if from_bill else ""
-    lines.append(f"בתוקף מ־{fmt(effective)}{reason}")
+    lines.append(f"בתוקף מ־{fmt(effective)}{TARIFF_DATE_REASONS[date_from]}")
+    if date_from == "sent_day":
+        lines.append("אם התעריפים בתוקף מתאריך מוקדם יותר, אפשר לכתוב אותו.")
+    if carried_from is not None:
+        lines.append(f"מחיר שלא הוזן נלקח מהתעריף השמור, שבתוקף מ־{fmt(carried_from)}.")
     title = "תעריפים מחשבון קודם" if from_statement else "תעריפים"
     return title, lines
 

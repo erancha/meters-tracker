@@ -141,9 +141,14 @@ leaves the address bar once shown, so a reload lands on the landing page.
 - The owner types the prices of electricity and water in plain words, or photographs a
   previous statement. A card shows the prices, that they include VAT, and the date they apply
   from; "אישור ושמירה" saves them. A typed price or date on the card changes it first.
+- A statement's prices apply from the earliest date it shows: its billing period's start, else
+  the period's end ("עד 3/10/2026"), else the day it was issued; with no date printed, from the
+  day the photo was sent, which the card says can be changed by typing a date.
 - A statement whose prices exclude VAT asks for the prices typed.
 - A bill saved with no price on record asks for prices, in a card without buttons that waits
-  behind any other card; once saved, the reply shows what each such bill line costs.
+  behind any other card; once saved, the reply shows what each such bill line costs. When the
+  saved prices start only after the bill, the card says from when, and typing an earlier date
+  ("התעריפים בתוקף מלפני שנה") shows those prices from that date, ready to save.
 
 ## Delegates
 
