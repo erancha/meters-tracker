@@ -73,7 +73,8 @@ def test_declined_and_unbilled_listed(env, ddb):
     kit = Kit(today=TODAY)
     _apartment(kit, "2026-11-20", bill_declined_on="2026-11-20")
     assert reminder.lines(kit.store, ACCOUNT, TODAY) == [
-        texts.reminder_declined("הגפן 7", "עורף", "electricity", "E-392", date(2026, 6, 1))
+        texts.reminder_declined("הגפן 7", "עורף", "electricity", "E-392", date(2026, 6, 1)),
+        texts.REMINDER_BILL_HINT,
     ]
 
 
@@ -119,9 +120,12 @@ def test_owner_with_lines_gets_one_email(env, ddb, monkeypatch):
     assert sent.destinations == [ACCOUNT]
     message = email.message_from_string(sent.raw_data, policy=policy.default)
     assert message["Subject"] == texts.reminder_subject()
-    assert message.get_body(("plain",)).get_content().rstrip("\n") == texts.reminder_email(
+    body = message.get_body(("plain",)).get_content().rstrip("\n")
+    assert body == texts.reminder_email(
         [texts.reminder_no_reading("הגפן 7", "עורף", date(2026, 9, 1))]
     )
+    # Only an unread apartment: there is nothing to bill, so the email offers no bill.
+    assert "חשבון" not in body.splitlines()[-1]
 
 
 def test_other_days_send_nothing_unless_forced(env, ddb, monkeypatch):

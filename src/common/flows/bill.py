@@ -724,9 +724,9 @@ def resume(engine, user, meter) -> list[Reply]:
     return replies
 
 
-def due_for_bill(engine, user) -> list[tuple[str, str, date]]:
-    """(apartment name, meter type, billing start) of each live meter of a non-vacant apartment
-    whose billing start lies the apartment's hint or longer before today."""
+def due_for_bill(engine, user) -> list[tuple[str, str, date, bool]]:
+    """(apartment name, meter type, billing start, has a reading after it) of each live meter of a
+    non-vacant apartment whose billing start lies the apartment's hint or longer before today."""
     today = engine.clock()
     meters = engine.store.meters(user.account)
     due = []
@@ -734,12 +734,14 @@ def due_for_bill(engine, user) -> list[tuple[str, str, date]]:
         if apartment["vacant"]:
             continue
         for meter in sorted(apartment_meters(meters, apartment["id"]), key=lambda m: m["type"]):
-            start = billing_start(meter, engine.store.readings(user.account, meter["serial"]))
+            readings = engine.store.readings(user.account, meter["serial"])
+            start = billing_start(meter, readings)
             if start is None:
                 continue
             start_date = parse_iso(start["date"])
             if past_hint(start_date, apartment["hint_months"], today):
-                due.append((apartment["name"], meter["type"], start_date))
+                newer = bool(unbilled(meter, readings))
+                due.append((apartment["name"], meter["type"], start_date, newer))
     return due
 
 

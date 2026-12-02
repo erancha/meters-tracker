@@ -3,7 +3,8 @@
 An owner is told of each apartment that is not vacant and has gone without a reading of any of
 its meters for its hint or longer, and of each meter whose bill the owner declined when the
 app suggested one and which is still unbilled since. Apartments are ordered by property and
-name, and the lines of the first kind come before those of the second.
+name, and the lines of the first kind come before those of the second. Only the second kind has
+readings to bill, so the offer to ask for a bill follows them and appears only with them.
 
 Core pieces:
 - due_today: whether a day is the one the reminder goes out on
@@ -52,4 +53,4 @@ def lines(store, account, today: date) -> list[str]:
                 declined.append(
                     texts.reminder_declined(*place, meter["type"], meter["serial"], start_date)
                 )
-    return unread + declined
+    return unread + declined + ([texts.REMINDER_BILL_HINT] if declined else [])

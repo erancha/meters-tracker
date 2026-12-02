@@ -251,6 +251,8 @@ row on common phone widths.
 On the month's last day each owner gets one email, with no attachment, listing the apartments
 not marked vacant that have gone without a reading for their hint or longer, and the meters whose
 suggested bill was declined and that are still unbilled; an owner with nothing to list gets none.
+It offers to ask for a bill in the chat only when it names such a meter, the one kind of line with
+a reading to bill.
 [Workers](workers.md) has the schedule and the failure handling.
 
 ## Account menu

@@ -1391,15 +1391,22 @@ def welcome(role, account) -> str:
     )
 
 
-def greeting(unbilled: list[tuple[str, str, date]], today: date) -> str:
-    """unbilled lists (apartment, meter type, billing start) of each meter unbilled past its
-    apartment's hint."""
+def greeting(unbilled: list[tuple[str, str, date, bool]], today: date) -> str:
+    """unbilled lists (apartment, meter type, billing start, has a reading after it) of each
+    meter unbilled past its apartment's hint. The greeting offers a bill only when one of them has
+    a reading to bill; otherwise it says to photograph the meters first."""
     lines = [
         f"{name}: מונה ה{METER_KINDS[meter_type]} לא חויב מאז {fmt(start)} "
         f"({(today - start).days} ימים)."
-        for name, meter_type, start in unbilled
+        for name, meter_type, start, _ in unbilled
     ]
-    return "\n".join(["ברוך הבא.", *lines, "אפשר לבקש חשבון, או לצלם את המונים."])
+    billable = any(newer for *_, newer in unbilled)
+    closing = (
+        "אפשר לבקש חשבון, או לצלם את המונים."
+        if billable
+        else "אפשר לצלם את המונים, ואז להפיק חשבון."
+    )
+    return "\n".join(["ברוך הבא.", *lines, closing])
 
 
 def reminder_subject() -> str:
@@ -1417,8 +1424,12 @@ def reminder_declined(property_name, apartment, meter_type, serial, start: date)
     )
 
 
+# Closes the reminder's declined lines, whose meters each have a reading to bill.
+REMINDER_BILL_HINT = "אפשר לבקש חשבון בצ׳אט."
+
+
 def reminder_email(lines: list[str]) -> str:
-    return "\n".join(["תזכורת לסוף החודש:", *lines, "אפשר לבקש חשבון בצ׳אט."])
+    return "\n".join(["תזכורת לסוף החודש:", *lines])
 
 
 def which_place(unknown) -> str:

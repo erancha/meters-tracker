@@ -176,9 +176,12 @@ before every other one names the next reading and says there is no reading befor
 - **Greeting.** The first `GET /chat` of a day that has no message yet adds a greeting naming
   every live meter of a non-vacant apartment whose billing start lies the apartment's hint or
   longer before today, with that date and the number of days since; with none, it adds nothing.
+  It offers to ask for a bill only when one of those meters has a reading after its billing
+  start; otherwise it says to photograph the meters first.
 - **Reminder.** On the month's last day less `reminder_days_before_month_end`, each owner gets an
   email naming the non-vacant apartments with no reading for their hint or longer, and the meters
-  whose suggested bill was declined and that are still unbilled since
+  whose suggested bill was declined and that are still unbilled since; only when it names such a
+  meter does it end by offering to ask for a bill in the chat
   ([Workers](workers.md#the-month-end-reminder)).
 
 ## Consumption and charge

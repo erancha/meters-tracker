@@ -1,6 +1,7 @@
 """What a saved reading leads to beyond its reply: the bill a meter unbilled past its apartment's
 hint suggests, a reading dated into billed time, an apartment marked vacant, and the daily
-greeting naming the meters unbilled too long."""
+greeting naming the meters unbilled too long, which offers a bill only when one of them has a
+reading to bill."""
 
 from datetime import date
 
@@ -190,9 +191,24 @@ def _greeting(kit):
 def test_greeting_names_unbilled(env, ddb):
     kit = Kit([IntentResult(intent="unknown")])
     _water(kit, PAST_HINT)
-    expected = texts.greeting([("עורף", "water", date(2026, 8, 1))], date(2026, 10, 30))
+    expected = texts.greeting([("עורף", "water", date(2026, 8, 1), False)], date(2026, 10, 30))
     assert "90 ימים" in expected
     assert _greeting(kit) == [expected]
+
+
+def test_greeting_with_no_newer_reading_asks_for_photos_not_a_bill(env, ddb):
+    kit = Kit([IntentResult(intent="unknown")])
+    _water(kit, PAST_HINT)
+    [greeting] = _greeting(kit)
+    assert greeting.splitlines()[-1] == "אפשר לצלם את המונים, ואז להפיק חשבון."
+
+
+def test_greeting_with_a_newer_reading_offers_a_bill(env, ddb):
+    kit = Kit([IntentResult(intent="unknown")])
+    apartment = kit.apartment()
+    kit.meter(apartment, "W-1250", "water", [reading(PAST_HINT, 1200), reading("2026-10-20", 1250)])
+    [greeting] = _greeting(kit)
+    assert greeting.splitlines()[-1] == "אפשר לבקש חשבון, או לצלם את המונים."
 
 
 def test_greeting_leaves_out_vacant_and_recent(env, ddb):
