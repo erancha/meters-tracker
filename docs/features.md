@@ -84,9 +84,10 @@ leaves the address bar once shown, so a reload lands on the landing page.
   prepaid amounts change in the latest bill; confirming saves it and emails the corrected report.
   "התשלום מראש לחשמל בקדמית הוא 300" changes an apartment's monthly prepaid amount, one type or
   both in one message, through the usual correction card.
-- "הצג את כל הקריאות", or "...של עורפית בלאונר 18" or "קריאות המים של קדמית", lists the
-  apartments those words name, each meter of them and its readings newest first, marking the
-  readings that start or end a bill, a reset and a late reading; no card, nothing changes.
+- "הצג את הדירות", "הצג את כל הקריאות", or "...של עורפית בלאונר 18" or "קריאות המים של קדמית",
+  lists the apartments those words name, each meter of them and its readings newest first,
+  marking the readings that start or end a bill, a reset and a late reading; no card, nothing
+  changes.
 - A request whose apartment the app cannot tell, unknown or shared by two properties, asks
   "לאיזו דירה הכוונה?" with a button per apartment; tapping one, or writing its name, completes
   the request.

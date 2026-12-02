@@ -104,13 +104,14 @@ Intents:
   end_date; a bare end date is edit
 - cancel_bill: void the apartment's latest bill ("בטל את החשבון האחרון לדירה X"); set name to
   the apartment as for vacant. A bare "בטל" on a card is reject
-- list_readings: list the saved readings of the account's meters, grouped by apartment ("הצג את
-  כל הקריאות", "אילו קריאות יש לעורפית בלאונר 18?"). Look the place up with find_records and set
-  name written exactly as the records list it: the apartment's name ("קדמית" for "בדירה
-  הקדמית"), or "property / apartment" when two apartments share that name, or the property's
-  name for all its apartments. Leave name null when the message names no place; when it names
-  one that matches no record, set name to the name as the message writes it. Set meter_types to
-  the types it names, null for all
+- list_readings: list the account's apartments, each with its meters and their saved readings
+  ("הצג את הדירות", "הצג את כל הקריאות", "אילו קריאות יש לעורפית בלאונר 18?"); a request to see
+  the apartments, the meters or the readings is this intent. Look the place up with
+  find_records and set name written exactly as the records list it: the apartment's name
+  ("קדמית" for "בדירה הקדמית"), or "property / apartment" when two apartments share that name,
+  or the property's name for all its apartments. Leave name null when the message names no
+  place; when it names one that matches no record, set name to the name as the message writes
+  it. Set meter_types to the types it names, null for all
 - update_bill: recompute the apartment's latest bill with the current tariffs and prepaid
   amounts and send it again ("עדכן ושלח שוב את החשבון האחרון לדירה X", "עדכן את חשבון המים");
   set name as for vacant and meter_types to the types the message names, null when it names
