@@ -1,6 +1,6 @@
-"""Listing the saved readings: every apartment's meters with their readings newest first, a
-recorded apartment or property name that keeps only its apartments, meter types that filter the
-meters, and marks on a bill's edges and a reset."""
+"""Listing the saved readings: every apartment's monthly amounts included in the rent and its
+meters with their readings newest first, a recorded apartment or property name that keeps only
+its apartments, meter types that filter the meters, and marks on a bill's edges and a reset."""
 
 from engine_kit import Kit, reading
 
@@ -27,16 +27,26 @@ def test_lists_every_apartment_with_its_meters_and_readings_newest_first(env, dd
     kit = Kit()
     _two_apartments(kit)
     indent = texts.LIST_INDENT
+    no_prepaid = f"{indent}{texts.prepaid_line({'electricity': None, 'water': None})}"
     assert _list(kit) == [
         "הגפן 7 / קדמית",
+        no_prepaid,
         f"{indent}{texts.meter_name('water', 'W-1')}:",
         f"{indent * 2}01/10/2026: 900",
         "",
         "לאונר 18 / עורפית",
+        no_prepaid,
         f"{indent}{texts.meter_name('electricity', 'עורפית')}:",
         f"{indent * 2}26/11/2026: 56,756",
         f"{indent * 2}25/12/2025: 54,176",
     ]
+
+
+def test_each_apartment_shows_what_its_rent_includes(env, ddb):
+    kit = Kit()
+    kit.apartment("עורפית", "לאונר 18", prepaid={"electricity": 300, "water": 80})
+    listed = _list(kit)
+    assert listed[1] == f"{texts.LIST_INDENT}כלול בשכירות בכל חודש: חשמל 300 ₪ · מים 80 ₪"
 
 
 def test_a_recorded_apartment_name_lists_that_apartment(env, ddb):

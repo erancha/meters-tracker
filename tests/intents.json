@@ -1755,6 +1755,20 @@
     }
   },
   {
+    "message": "לאילו דירות כלול מים וחשמל בשכר הדירה?",
+    "card": null,
+    "today": "2026-12-02",
+    "intent": "list_readings",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "fields": {
+      "name": null,
+      "meter_types": null
+    }
+  },
+  {
     "message": "אילו מונים יש לי?",
     "card": null,
     "today": "2026-12-01",
