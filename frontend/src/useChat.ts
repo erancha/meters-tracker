@@ -38,6 +38,7 @@ import { fileKey } from "./fileQuery";
 import { ApiError, type Api } from "./api";
 import { jerusalemStamp } from "./messageTime";
 import { jerusalemDay } from "./messageTime";
+import { rememberPhotoName } from "./photoNames";
 import type {
   Card, CardOption, CardRef, ChatData, LocalMessage, TurnBody, TurnResult,
 } from "./types";
@@ -158,6 +159,7 @@ export function useChat(api: Api, day: string) {
       const sent = vars.local.localUrl;
       if (sent !== undefined) {
         if (result.image_key === null) throw new Error("a photo turn came back without its key");
+        rememberPhotoName(result.image_key, vars.local.fileName!);
         // The stored photo shows this page's own copy, so it needs no download and never blinks.
         client.setQueryData(fileKey(result.image_key), sent);
         objectUrls.current.delete(sent);
@@ -229,7 +231,7 @@ export function useChat(api: Api, day: string) {
         return { image: base64, media_type: mediaType };
       },
       day,
-      local: { ...userMessage(null), localUrl: url },
+      local: { ...userMessage(null), localUrl: url, fileName: file.name },
     });
   }
 

@@ -105,7 +105,8 @@ export function MessageList({
           {isPhoto(m) && (
             <div className="shots">
               {m.localUrl !== undefined
-                ? <button type="button" className="shot" onClick={() => onOpen(m.localUrl!)}>
+                ? <button type="button" className="shot" title={m.fileName}
+                          onClick={() => onOpen(m.localUrl!)}>
                     <img src={m.localUrl} alt={texts.photo} />
                   </button>
                 : <Thumbnail imageKey={m.image_key!} api={api} onOpen={onOpen} />}

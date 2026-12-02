@@ -98,6 +98,8 @@ export interface Focus {
 /** A photo the browser has sent but the server's history does not hold yet; localUrl shows it. */
 export interface LocalMessage extends Message {
   localUrl?: string;
+  /** The sent photo's file name; set exactly when localUrl is. */
+  fileName?: string;
   /** Sends again a message that never reached the server; set only on such a message. */
   resend?: () => void;
 }

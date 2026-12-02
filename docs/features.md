@@ -135,6 +135,8 @@ leaves the address bar once shown, so a reload lands on the landing page.
   a smaller JPEG or PNG.
 - A photo in the thread opens full screen on a tap; the close button or Escape closes it. A
   photo whose link cannot be fetched shows a placeholder line instead.
+- A photo sent from the open page shows its file name as a tooltip, in the thread and on its
+  card, until the page is reloaded; the server never receives the name.
 
 ## Tariffs
 

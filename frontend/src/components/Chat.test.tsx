@@ -353,6 +353,39 @@ describe("Chat", () => {
     expect(onOpen).toHaveBeenCalledWith("https://files/1.jpg");
   });
 
+  it("shows a sent photo's file name as its tooltip, before and after the server keeps it", async () => {
+    const { api } = setup({ messages: [], snapshot: snapshot(null) });
+    let answer!: (r: TurnResult) => void;
+    (api.postTurn as Mock).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    stubPhotoPipeline();
+    await screen.findByPlaceholderText(texts.composerPlaceholder);
+
+    await userEvent.upload(screen.getByTestId("photo-input"), jpeg("meter-kitchen"));
+
+    const local = await screen.findByRole("img", { name: texts.photo });
+    expect(local.closest("button")).toHaveAttribute("title", "meter-kitchen.jpg");
+    (api.getChat as Mock).mockResolvedValue({
+      messages: [{ ...message("user", ""), text: null, image_key: "acct/images/kitchen.jpg" }],
+      snapshot: snapshot(null),
+    });
+    await act(async () => answer({
+      replies: [], snapshot: snapshot(null), image_key: "acct/images/kitchen.jpg",
+    }));
+
+    await waitFor(() => expect(api.getChat).toHaveBeenCalledTimes(2));
+    const stored = await screen.findByRole("img", { name: texts.photo });
+    expect(stored.closest("button")).toHaveAttribute("title", "meter-kitchen.jpg");
+  });
+
+  it("shows no tooltip on a photo this page did not send", async () => {
+    const photo = { ...message("user", ""), text: null, image_key: "k/elsewhere.jpg" };
+    setup({ messages: [photo], snapshot: snapshot(null) }, "https://files/elsewhere.jpg");
+
+    const thumb = await screen.findByRole("img");
+
+    expect(thumb.closest("button")).not.toHaveAttribute("title");
+  });
+
   it("shows the rejection notice for a refused photo", async () => {
     const { api } = setup({ messages: history, snapshot: snapshot(null) });
     (api.postTurn as Mock).mockRejectedValue(new ApiError(400, "400", "image_too_large"));

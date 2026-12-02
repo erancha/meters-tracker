@@ -5,6 +5,7 @@ import { card, fakeApi, message, queued, snapshot, wrapper } from "./testChat";
 import { useChat } from "./useChat";
 import type { Mock } from "vitest";
 import { jerusalemDay, shiftDay } from "./messageTime";
+import { photoName } from "./photoNames";
 
 const TODAY = jerusalemDay();
 
@@ -285,6 +286,20 @@ describe("useChat photos", () => {
     expect(w.client.getQueryData(["file", "k1"])).toBe("blob:0");
     expect(URL.revokeObjectURL).not.toHaveBeenCalled();
     expect(api.fileUrl).not.toHaveBeenCalled();
+  });
+
+  it("keeps a sent photo's file name on its local message, then under its stored key", async () => {
+    const api = fakeApi({ messages: [], snapshot: snapshot(null) });
+    let answer!: (r: ReturnType<typeof photoReply>) => void;
+    (api.postTurn as Mock).mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const { result } = await ready(api);
+
+    await act(async () => result.current.sendPhotos([files[1]]));
+
+    await waitFor(() => expect(result.current.messages.map((m) => m.fileName)).toEqual(["b.jpg"]));
+    expect(photoName("k9")).toBeUndefined();
+    await act(async () => answer({ ...photoReply(1), image_key: "k9" }));
+    await waitFor(() => expect(photoName("k9")).toBe("b.jpg"));
   });
 
   it.each([
