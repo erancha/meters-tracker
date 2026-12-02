@@ -350,9 +350,9 @@ def summary_after_save(
     since = "החשבון האחרון" if billed else "הקריאה הראשונה"
     lines.append(f"צריכה מאז {since} ({fmt(start)}): {number(start_units)} {unit}")
     if amount is None:
-        lines.append("אין תעריף בתוקף, ולכן אין חיוב.")
+        lines.append("אין תעריף בתוקף, ולכן העלות לא חושבה.")
     else:
-        lines.append(f"חיוב: {_shekels(amount)}")
+        lines.append(f"עלות: {_shekels(amount)}")
     return "\n".join(lines)
 
 
@@ -429,7 +429,7 @@ def report_to_pay(to_pay: int) -> str:
 def tariff_changed_note(meter_type) -> str:
     return (
         f"תעריף ה{METER_KINDS[meter_type]} השתנה בין קריאת ההתחלה לקריאת הסוף של החשבון; "
-        "החיוב לפי התעריף בתאריך קריאת הסוף."
+        "העלות לפי התעריף בתאריך קריאת הסוף."
     )
 
 
@@ -477,7 +477,7 @@ def _bill_line(line: dict) -> list[str]:
     units, price (None when no tariff prices it), amount and whether a tariff changed inside."""
     meter_type = line["type"]
     unit = UNITS[meter_type]
-    charge = "אין חיוב עד שיוזן תעריף" if line["amount"] is None else _shekels(line["amount"])
+    charge = "העלות תחושב כשיוזן תעריף" if line["amount"] is None else _shekels(line["amount"])
     text = (
         f"{meter_name(meter_type, line['serial'])}: {dated_value(line['start'])} עד "
         f"{dated_value(line['end'])} · {number(line['units'])} {unit} · "
@@ -575,9 +575,19 @@ def sums_lines(sums: dict) -> list[str]:
     return [report_total(sums["total"]), *after, bill_to_pay_line(sums["due"], sums["to_pay"])]
 
 
+def _bill_sums(lines: list[dict], sums: dict) -> list[str]:
+    """The bill's sums under its lines. A single line already shows its amount and its charge
+    after the prepaid allowance, so only the amount to pay follows it."""
+    if len(lines) > 1:
+        return sums_lines(sums)
+    if sums["total"] is None:
+        return []
+    return [bill_to_pay_line(sums["due"], sums["to_pay"])]
+
+
 def _bill_lines(lines: list[dict], notes: list[str], left_out: list[str], sums) -> list[str]:
     figures = [text for line in lines for text in _bill_line(line)]
-    return [*notes, *figures, *left_out, *sums_lines(sums)]
+    return [*notes, *figures, *left_out, *_bill_sums(lines, sums)]
 
 
 def bill_card(property_name, apartment, lines: list[dict], notes, left_out, sums):
@@ -618,9 +628,12 @@ def bill_months_invalid(months, least, most) -> str:
     return f"אפשר לסכם בין {least} ל־{most} חודשים אחורה, ולא {months}. כמה חודשים לסכם?"
 
 
-def bill_saved(property_name, apartment, lines: list[dict], left_out, sums) -> str:
+def bill_saved(property_name, apartment, sums) -> str:
+    """The reply to a confirmed bill card, which stays in the chat above it with every line."""
     head = f"החשבון של {property_name} / {apartment} נשמר."
-    return "\n".join([head, *_bill_lines(lines, [], left_out, sums)])
+    if sums["total"] is None:
+        return f"{head} הסכום לתשלום יחושב כשיוזנו התעריפים."
+    return f"{head} {bill_to_pay_line(sums['due'], sums['to_pay'])}"
 
 
 def bill_nothing(apartment, left_out: list[str]) -> str:
@@ -852,15 +865,15 @@ EXPLANATIONS = {
         "אציע להפיק חשבון. אפשר לבחור באחד הכפתורים או לכתוב מספר חודשים בין 1 ל־24."
     ),
     "tariffs": (
-        "אלה המחירים לקוט״ש חשמל ולקוב מים, כולל מע״מ, שלפיהם יחושב החיוב מהתאריך שבכרטיס. "
+        "אלה המחירים לקוט״ש חשמל ולקוב מים, כולל מע״מ, שלפיהם תחושב העלות מהתאריך שבכרטיס. "
         "אפשר לאשר, להקליד מחיר או תאריך אחרים, או לבטל."
     ),
     "tariffs_ask": (
-        "כדי לחשב חיוב בכסף צריך את המחיר לקוט״ש חשמל ולקוב מים, כולל מע״מ. "
+        "כדי לחשב עלות בכסף צריך את המחיר לקוט״ש חשמל ולקוב מים, כולל מע״מ. "
         'אפשר להקליד אותם, למשל "חשמל 0.64, מים 15.6", או לצלם חשבון קודם שהם מופיעים בו.'
     ),
     "correction": (
-        "זה תיקון של נתונים שכבר נשמרו: הכרטיס מראה מה ישתנה ואיך ישתנו הצריכה והחיוב. "
+        "זה תיקון של נתונים שכבר נשמרו: הכרטיס מראה מה ישתנה ואיך ישתנו הצריכה והעלות. "
         "אישור ישמור את התיקון, וביטול ישאיר הכול כפי שהיה."
     ),
 }
@@ -1046,7 +1059,7 @@ def _figures_text(meter_type, figures) -> str:
         return READINGS_RUN_BACK
     unit = UNITS[meter_type]
     parts = [f"{number(figures.units)} {unit}"]
-    parts.append("אין חיוב" if figures.amount is None else f"חיוב {_shekels(figures.amount)}")
+    parts.append("אין תעריף" if figures.amount is None else f"עלות {_shekels(figures.amount)}")
     if _deducts(figures.amount, figures.allowance):
         parts.append(f"בניכוי הכלול בשכירות {_shekels(figures.allowance)}")
     return ", ".join(parts)

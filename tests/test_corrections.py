@@ -1401,5 +1401,5 @@ def test_a_figure_change_names_the_stretch_before_and_after_on_lines_of_their_ow
     assert figure.line.split("\n") == [
         f"הגפן 7 / עורף · {meter}, הצריכה שלא חויבה:",
         f"לפני התיקון: מ־01/06/2026, {texts.READINGS_RUN_BACK}",
-        "אחרי התיקון: מ־01/05/2026, 200 קוט״ש, חיוב 100.00 ₪",
+        "אחרי התיקון: מ־01/05/2026, 200 קוט״ש, עלות 100.00 ₪",
     ]

@@ -139,9 +139,12 @@ def render(report: BillReport) -> bytes:
     pdf.ln(LINE_HEIGHT)
     for note in report.notes():
         line(note)
-    line(texts.report_total(report.total), "B")
-    if report.due != report.total:
-        line(texts.report_after_prepaid(report.due))
+    # A single line's rows in the table already hold its amount and its charge after the prepaid
+    # allowance, so the sums would repeat them.
+    if len(report.lines) > 1:
+        line(texts.report_total(report.total), "B")
+        if report.due != report.total:
+            line(texts.report_after_prepaid(report.due))
     if report.to_pay != report.due:
         exact = texts.report_exact(report.due)
         pdf.set_font(FONT, size=BODY_SIZE)

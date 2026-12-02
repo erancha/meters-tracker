@@ -273,7 +273,7 @@ def _price_by_typing(owner):
     allowance = billing.allowance(PREPAID_ELECTRICITY, FIRST_DAY.isoformat(), TODAY.isoformat())
     priced = (
         f"{PROPERTY} / {APARTMENT} · מונה חשמל {LABEL}, החשבון מ־01/09/2026: "
-        f"1,332 קוט״ש, חיוב 856.74 ₪, בניכוי הכלול בשכירות {allowance:,.2f} ₪"
+        f"1,332 קוט״ש, עלות 856.74 ₪, בניכוי הכלול בשכירות {allowance:,.2f} ₪"
     )
     assert _texts(result) == [f"התעריפים נשמרו, בתוקף מ־29/10/2026.\n{priced}", sent]
     [bill] = owner.kit.store.bills(ACCOUNT, _apartment(owner)["id"])

@@ -142,7 +142,8 @@ before every other one names the next reading and says there is no reading befor
   one transaction conditioned on each `billed_to` still being what the card was computed from; a
   bill saved meanwhile for one of the meters drops the card with a reply saying so. The save
   clears `bill_declined_on`, marks the bill for its report, and asks for tariffs when a line has
-  no price.
+  no price. The reply says the bill is saved and names the amount to pay, or that it waits for
+  tariffs; the card stays above it with every line.
 - **Cancelling.** A typed request (`cancel_bill`) shows a card naming the apartment's latest bill:
   its dates, the day it was made, its total, and, when its report was sent, that an email will
   say it is void. Anyone who may bill,
@@ -203,6 +204,8 @@ before every other one names the next reading and says there is no reading befor
   of their charges after allowances; its amount to pay is the amount due rounded down to a
   multiple of 10, with or without prepaid amounts. The card shows the exact amount due struck
   through beside it. A line with no price leaves the bill with no total, due or amount to pay.
+  A bill of one line shows only the amount to pay under it, on the card and in the report,
+  since the line itself holds its amount and its charge after the allowance.
 - **Fixed once saved.** A bill keeps the units, price, amount, prepaid amount and allowance it
   was saved with. Only a correction of the readings it counts or of its meter's type, a first
   price for a line that had none, or the owner's update of the bill changes them. A corrected
@@ -224,9 +227,9 @@ before every other one names the next reading and says there is no reading befor
   address and nothing is sent. With no failed report waiting, the reply says so.
 - **Figures.** Each meter on the bill shows its start reading, its end reading, its units, its
   price and its amount, as the bill recorded them, and when a line has an allowance, a prepaid
-  row and a charge-after-prepaid row. Below them the report states the total, the amount after
-  prepayment when it differs, the exact amount struck through when rounding changed it, and the
-  amount to pay.
+  row and a charge-after-prepaid row. Below them the report states, for a bill of more than one
+  line, the total and the amount after prepayment when it differs; then the exact amount struck
+  through when rounding changed it, and the amount to pay.
 - **Sending.** After the turn's replies the engine sends each marked report that `report.missing`
   finds due. `src/common/report.py` draws a one-page PDF with fpdf2, shaping the Hebrew with
   HarfBuzz and the DejaVu Sans font under `src/common/fonts/`; it is imported only when a report

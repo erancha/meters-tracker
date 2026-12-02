@@ -16,10 +16,11 @@ Steps, each for the first meter that needs it, then the summary:
   photo of it, or a typed value, which becomes a reading card dated today, parks the card so the
   reading's card shows, and the confirmed reading brings the card back; none leaves the meter
   out, named as unbilled since its billing start.
-- summary: each meter's start and end readings, units, price and amount, its prepaid allowance
-  and charge after it, the total, the amount to pay rounded down to tens, and the meters left
-  out. Typed text corrects the end date of every meter (an edit of date), or, as a
-  bill request, keeps only the meter types it names or moves their end date.
+- summary: each meter's start and end readings, units, price and amount, its prepaid allowance and
+  charge after it, the total and the amount due when the bill has more than one line, the amount to
+  pay rounded down to tens, and the meters left out. Typed text corrects the end date of every meter
+  (an edit of date), or, as a bill request, keeps only the meter types it names or moves their end
+  date.
 
 Saving writes the bill and each meter's billed_to in one transaction conditioned on the
 billed_to the card was computed from; a bill saved meanwhile for any of its meters drops the
@@ -492,9 +493,7 @@ def _save(engine, user, item) -> list[Reply]:
         return drop(engine, user, item, [Reply(texts.bill_raced(data["apartment"]))])
     engine.store.update_apartment(user.account, apartment_id, bill_declined_on=None)
     engine.report_due(apartment_id, created)
-    saved = texts.bill_saved(
-        data["property"], data["apartment"], lines, _left_out(data), data["sums"]
-    )
+    saved = texts.bill_saved(data["property"], data["apartment"], data["sums"])
     replies = drop(engine, user, item, [Reply(saved)])
     return [*replies, *tariffs.ask_after_bill(engine, user, lines)]
 

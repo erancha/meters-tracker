@@ -63,7 +63,7 @@ def test_typed_tariffs_show_a_card_then_save_and_price_the_next_reading(env, ddb
     }
     kit.send_photo(electricity())
     result = kit.choose("confirm")
-    assert "חיוב:" in result.replies[-1].text
+    assert "עלות:" in result.replies[-1].text
 
 
 def test_a_price_not_typed_carries_forward_from_the_tariff_in_force(env, ddb):
@@ -89,7 +89,7 @@ def test_a_price_with_none_in_force_stays_unpriced(env, ddb):
     assert _row(kit)["water_per_m3"] is None
     kit.send_photo(water(1020))
     result = kit.choose("confirm")
-    assert "אין תעריף בתוקף, ולכן אין חיוב." in result.replies[-1].text
+    assert "אין תעריף בתוקף, ולכן העלות לא חושבה." in result.replies[-1].text
 
 
 def test_a_typed_date_moves_the_effective_date_and_recomputes_the_carried_price(env, ddb):
@@ -220,7 +220,7 @@ def test_ordinary_save_without_a_tariff_says_there_is_no_charge(env, ddb):
     kit.meter(apartment, "E-392", "electricity", [reading(START, 392000)], display_choice=0)
     kit.send_photo(electricity())
     result = kit.choose("confirm")
-    assert result.replies[-1].text.endswith("אין תעריף בתוקף, ולכן אין חיוב.")
+    assert result.replies[-1].text.endswith("אין תעריף בתוקף, ולכן העלות לא חושבה.")
     assert result.snapshot.card is None
 
 
@@ -316,8 +316,8 @@ def test_typed_tariffs_after_a_bill_price_the_bill(env, ddb):
     place, bill = "הגפן 7 / עורף · ", "החשבון מ־01/09/2026: "
     assert result.replies[0].text.splitlines() == [
         "התעריפים נשמרו, בתוקף מ־31/10/2026.",
-        f"{place}מונה חשמל E-עורף, {bill}600 קוט״ש, חיוב 300.00 ₪",
-        f"{place}מונה מים W-עורף, {bill}30 קוב, חיוב 300.00 ₪",
+        f"{place}מונה חשמל E-עורף, {bill}600 קוט״ש, עלות 300.00 ₪",
+        f"{place}מונה מים W-עורף, {bill}30 קוב, עלות 300.00 ₪",
     ]
     assert kit.store.pending(USER.email) == []
 
@@ -339,7 +339,7 @@ def test_saved_tariff_correction_names_the_changed_unbilled_stretch(env, ddb):
     kit.say("חשמל 0.7")
     kit.say("בתוקף מ-1 בינואר")
     text = kit.choose("confirm").replies[-1].text
-    assert "הצריכה שלא חויבה מ־01/05/2026: 150 קוט״ש, חיוב 105.00 ₪" in text
+    assert "הצריכה שלא חויבה מ־01/05/2026: 150 קוט״ש, עלות 105.00 ₪" in text
     assert "90.00" not in text
 
 

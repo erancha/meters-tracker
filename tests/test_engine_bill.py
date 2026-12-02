@@ -100,7 +100,7 @@ def test_bill_both_meters_to_latest_readings(env, ddb):
     ]
     assert kit.store.meter(ACCOUNT, "E-392")["billed_to"] == _key("2026-10-29")
     assert kit.store.meter(ACCOUNT, "W-1250")["billed_to"] == _key("2026-10-28")
-    assert "854.52" in result.replies[0].text
+    assert result.replies[0].text == texts.bill_saved("הגפן 7", "עורף", bill)
     assert len(_sent()) == 1
     assert kit.store.pending(ACCOUNT) == []
 
@@ -259,8 +259,7 @@ def test_meter_with_nothing_after_start_asks_for_newer_then_leaves_out(env, ddb)
     card = kit.choose("none").snapshot.card
     assert card["kind"] == "bill"
     assert texts.bill_left_out("electricity", "E-392", date(2026, 9, 1)) in card["lines"]
-    result = kit.choose("confirm")
-    assert texts.bill_left_out("electricity", "E-392", date(2026, 9, 1)) in result.replies[0].text
+    kit.choose("confirm")
     [bill] = _bills(kit, apartment)
     assert [m["serial"] for m in bill["meters"]] == ["W-1250"]
     assert kit.store.meter(ACCOUNT, "E-392")["billed_to"] is None
@@ -637,8 +636,7 @@ def test_a_meter_whose_value_runs_back_is_left_out_and_named(env, ddb):
         {"value": 391000, "date": "2026-10-29"},
     )
     assert fall in card["lines"]
-    result = kit.choose("confirm")
-    assert fall in result.replies[0].text
+    kit.choose("confirm")
     [bill] = _bills(kit, apartment)
     assert [line["serial"] for line in bill["meters"]] == ["W-1250"]
     assert kit.store.meter(ACCOUNT, "E-392")["billed_to"] is None
@@ -761,3 +759,38 @@ def test_an_update_clears_a_tariff_note_that_no_longer_holds(env, ddb):
     assert card["kind"] == "bill_update"
     kit.choose("confirm")
     assert [m["tariff_changed"] for m in _bills(kit, apartment)[0]["meters"]] == [False, False]
+
+
+def test_a_bill_of_two_lines_shows_its_total_and_the_amount_after_the_rents_share(env, ddb):
+    kit = Kit()
+    apartment = _apartment(kit, [reading("2026-10-28", 1230)], [reading("2026-10-29", 392600)])
+    kit.store.update_apartment(ACCOUNT, apartment["id"], prepaid_electricity=100)
+    text = _text(_bill(kit).snapshot.card)
+    assert "סה״כ: 854.52 ₪" in text and "אחרי ניכוי הכלול בשכירות:" in text
+
+
+def test_a_bill_of_one_line_shows_only_the_amount_to_pay_under_it(env, ddb):
+    """The line already shows its amount and its charge after the prepaid allowance, so a total
+    and an amount due would repeat them."""
+    kit = Kit()
+    apartment = _apartment(kit, electricity_readings=[reading("2026-10-29", 392600)])
+    kit.store.update_apartment(ACCOUNT, apartment["id"], prepaid_electricity=100)
+    card = _bill(kit, meter_types=["electricity"]).snapshot.card
+    assert not any(line.startswith(("סה״כ", "אחרי ניכוי")) for line in card["lines"])
+    assert card["lines"][-1].startswith("לתשלום:")
+    result = kit.choose("confirm")
+    [bill] = _bills(kit, apartment)
+    assert result.replies[0].text == (
+        f"החשבון של הגפן 7 / עורף נשמר. {texts.bill_to_pay_line(bill['due'], bill['to_pay'])}"
+    )
+
+
+def test_a_saved_bill_with_no_price_says_its_amount_waits_for_tariffs(env, ddb):
+    kit = Kit()
+    apartment = _apartment(kit, [reading("2026-10-28", 1230)], priced=False)
+    _bill(kit, meter_types=["water"])
+    result = kit.choose("confirm")
+    assert result.replies[0].text == (
+        "החשבון של הגפן 7 / עורף נשמר. הסכום לתשלום יחושב כשיוזנו התעריפים."
+    )
+    assert [m["serial"] for m in _bills(kit, apartment)[0]["meters"]] == ["W-1250"]

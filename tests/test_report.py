@@ -277,3 +277,23 @@ def test_a_struck_amount_leaves_its_separators_bare_so_its_digits_stay_in_order(
     for separator in ",.":
         assert f"{separator}̶" not in struck
     assert struck.count("̶") == len("1384.43 ₪".replace(".", ""))
+
+
+def test_a_report_of_one_line_has_no_total_or_amount_after_the_rents_share(env, ddb):
+    kit = Kit()
+    apartment = _apartment(kit)
+    kit.store.update_apartment(ACCOUNT, apartment["id"], prepaid_electricity=100)
+    _bill(kit, meter_types=["electricity"])
+    [message] = _messages()
+    text = _pdf_text(message)
+    assert "סה״כ" not in text and "אחרי ניכוי" not in text
+    assert "לתשלום" in text
+    assert all(label in text for label in texts.REPORT_PREPAID_ROWS)
+
+
+def test_a_report_of_two_lines_has_its_total(env, ddb):
+    kit = Kit()
+    _apartment(kit)
+    _bill(kit)
+    [message] = _messages()
+    assert "854.52" in _pdf_text(message) and "סה״כ" in _pdf_text(message)
