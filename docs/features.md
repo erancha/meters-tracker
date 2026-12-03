@@ -195,8 +195,9 @@ when another card is shown first, and a tap scrolls to the card asking for them.
 
 A tap on a line scrolls the chat to that photo and highlights it for a moment; a line from an
 earlier day first moves the chat to that day, where the photo keeps its retry button. The sections
-follow the chat with no reload. With neither section, the panel says `לא נקראו מונים היום`, or
-`לא נקראו מונים ביום זה` on an earlier day.
+follow the chat with no reload. With neither section for five seconds, the panel says
+`לא נקראו מונים היום`, or `לא נקראו מונים ביום זה` on an earlier day; the wait keeps a day whose
+messages are still loading from reading as empty.
 
 ### Moving between days
 

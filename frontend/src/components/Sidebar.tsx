@@ -4,8 +4,10 @@
  * saved readings, each shown only when it has lines, each line focusing its message in the thread.
  * Today's waiting section also lists the photos still failed from earlier days.
  * An open request for tariffs shows above them, and focuses its card when that is in the thread.
+ * A day with no line says so only once it has stayed without one for EMPTY_NOTE_DELAY_MS.
  * LineList and TariffsAlert render the lines and the alert wherever the day's activity is shown.
  */
+import { useEffect, useState } from "react";
 import { dayLines, tariffsAsk, type Line } from "../activity";
 import { shownDay } from "../messageTime";
 import { texts } from "../texts";
@@ -66,11 +68,29 @@ function Section({ kind, title, lines, onFocus }: {
   );
 }
 
+// Longer than a day's messages take to load, so a day still loading does not read as empty.
+const EMPTY_NOTE_DELAY_MS = 5000;
+
+/** True once day has shown no line for EMPTY_NOTE_DELAY_MS without a break. */
+function useStayedEmpty(empty: boolean, day: string): boolean {
+  const [stayed, setStayed] = useState(false);
+  useEffect(() => {
+    if (!empty) return;
+    const timer = setTimeout(() => setStayed(true), EMPTY_NOTE_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      setStayed(false);
+    };
+  }, [empty, day]);
+  return stayed;
+}
+
 export function Sidebar(
   { messages, earlierFailed, tariffsMissing, onFocus, day, today, newAccount, onDay }: DayView,
 ) {
   const { saved, held } = dayLines(messages, earlierFailed);
   const isToday = day === today;
+  const stayedEmpty = useStayedEmpty(saved.length === 0 && held.length === 0, day);
   return (
     <aside className="sidebar" aria-label={texts.dayTitle}>
       <h2>
@@ -84,7 +104,7 @@ export function Sidebar(
       {saved.length > 0 && (
         <Section kind="saved" title={texts.savedCount(saved.length)} lines={saved} onFocus={onFocus} />
       )}
-      {saved.length === 0 && held.length === 0 && (
+      {stayedEmpty && (
         <p>{isToday ? texts.noReadingsToday : texts.noReadingsThatDay}</p>
       )}
     </aside>

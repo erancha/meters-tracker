@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { card, message } from "../testChat";
 import { texts } from "../texts";
@@ -130,10 +130,35 @@ describe("Sidebar", () => {
     expect(screen.queryByRole("button", { name: texts.tariffsMissing })).toBeNull();
   });
 
-  it("says no meters were read when both lists are empty", () => {
-    setup([message("assistant", "שלום")]);
+  it("says no meters were read once both lists have stayed empty for five seconds", () => {
+    vi.useFakeTimers();
+    try {
+      setup([message("assistant", "שלום")]);
+      act(() => { vi.advanceTimersByTime(4999); });
+      expect(screen.queryByText(texts.noReadingsToday)).toBeNull();
 
-    expect(screen.getByText(texts.noReadingsToday)).toBeInTheDocument();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(screen.getByText(texts.noReadingsToday)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never says no meters were read on a day whose lines arrive within five seconds", () => {
+    vi.useFakeTimers();
+    try {
+      const props = { tariffsMissing: false, onFocus: vi.fn(), day: "2026-11-01",
+                      today: "2026-11-01", newAccount: false, earlierFailed: [], onDay: vi.fn() };
+      const { rerender } = render(<Sidebar messages={[]} {...props} />);
+      act(() => { vi.advanceTimersByTime(3000); });
+      rerender(<Sidebar messages={[saved(AT)]} {...props} />);
+      act(() => { vi.advanceTimersByTime(5000); });
+
+      expect(screen.queryByText(texts.noReadingsToday)).toBeNull();
+      expect(screen.getByText(texts.savedCount(1))).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("lists photos still failed from earlier days after today's, each with its date", () => {
@@ -150,11 +175,17 @@ describe("Sidebar", () => {
   });
 
   it("titles an earlier day by its weekday and date alone", () => {
-    setup([], false, [], "2026-10-30");
+    vi.useFakeTimers();
+    try {
+      setup([], false, [], "2026-10-30");
+      act(() => { vi.advanceTimersByTime(5000); });
 
-    expect(screen.getByRole("heading")).toHaveTextContent("יום שישי 30/10/2026");
-    expect(screen.getByRole("heading")).not.toHaveTextContent(`${texts.dayTitle} ·`);
-    expect(screen.getByText(texts.noReadingsThatDay)).toBeInTheDocument();
+      expect(screen.getByRole("heading")).toHaveTextContent("יום שישי 30/10/2026");
+      expect(screen.getByRole("heading")).not.toHaveTextContent(`${texts.dayTitle} ·`);
+      expect(screen.getByText(texts.noReadingsThatDay)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // The day's title reads as the panel's header in the band the narrow day strip shows it in, so
