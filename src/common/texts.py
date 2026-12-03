@@ -704,6 +704,31 @@ def list_reading_line(reading: dict, marks: list[str]) -> str:
     return f"{LIST_INDENT * 2}{fmt(parse_iso(reading['date']))}: {number(reading['value'])}{noted}"
 
 
+NO_READINGS_IN_PERIOD = "לא נרשמו קריאות בתקופה הזו."
+
+
+def per_day_months_invalid(months, least, most) -> str:
+    return f"אפשר לספור קריאות בין {least} ל־{most} חודשים אחורה, ולא {months}. כמה חודשים לספור?"
+
+
+def per_day_dates_reversed(start: date, end: date) -> str:
+    return f"התאריך {fmt(start)} מאוחר מ־{fmt(end)}. מאיזה תאריך ועד איזה תאריך לספור?"
+
+
+def per_day_unknown_person(address) -> str:
+    return f"{address} לא עובד בחשבון ולא רשם בו קריאות."
+
+
+def per_day_header(start: date, end: date, total: int) -> str:
+    return f"קריאות בין {fmt(start)} ל־{fmt(end)}: {total}"
+
+
+def per_day_line(day: date, total: int, people: list) -> str:
+    """people holds (address, count) pairs in the order shown."""
+    counted = ", ".join(f"{address} {count}" for address, count in people)
+    return f"{fmt(day)} — {total}: {counted}"
+
+
 def previous_request(text: str, intent) -> str:
     """The previous request's context line: what was typed, then its intent and arguments."""
     arguments = intent.model_dump(exclude_none=True, exclude={"intent", "operations"})

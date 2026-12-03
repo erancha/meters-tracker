@@ -119,14 +119,18 @@ one, then the summary:
   `src/common/listing.py`, lists each apartment's meters and their readings newest first. With a
   card waiting, the list is answered all the same and the card shows again after it, as it does
   for a typed `list_delegates`.
-- **A follow-up.** A request (`bill`, `cancel_bill`, `update_bill`, `list_readings`) keeps its
-  classification on its message; a vacancy, which writes with no card, is never followed. The next
-  typed message of the same day, with no card waiting, is classified with that request's text and
-  arguments, so a message that only narrows it ("רק בדירה הקדמית", "ובלי מים") repeats it with the
-  change; any other message ignores it.
+- **Count the readings per day.** A typed `readings_per_day` names a period, a person's address
+  and a place, each optional, the place resolved as for `list_readings`. The reply, rendered by
+  `src/common/readings_per_day.py`, counts each day's readings by person; it is answered with a
+  card waiting, as the readings list is.
+- **A follow-up.** A request (`bill`, `cancel_bill`, `update_bill`, `list_readings`,
+  `readings_per_day`) keeps its classification on its message; a vacancy, which writes with no
+  card, is never followed. The next typed message of the same day, with no card waiting, is
+  classified with that request's text and arguments, so a message that only narrows it ("רק בדירה
+  הקדמית", "ובלי מים") repeats it with the change; any other message ignores it.
 - **Which apartment.** A request whose apartment name records none or several (`bill`,
-  `cancel_bill`, `update_bill`, `vacant`, `list_readings`) shows a card asking which, with a
-  button per candidate place, and "כל הדירות" for the readings list
+  `cancel_bill`, `update_bill`, `vacant`, `list_readings`, `readings_per_day`) shows a card asking
+  which, with a button per candidate place, and "כל הדירות" for the readings list and count
   (`src/common/flows/place_question.py`). The card holds the request: a tap or a typed name
   completes it, and a name that names no candidate asks again. Like the field question, it comes
   first in the queue and a newer card drops it.

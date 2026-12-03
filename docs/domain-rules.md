@@ -10,8 +10,8 @@ through, and the month-end reminder in [Workers](workers.md).
 **Contents:** [Terms](#terms) · [Values](#values) ·
 [Checks before a reading is saved](#checks-before-a-reading-is-saved) ·
 [Bill lifecycle](#bill-lifecycle) · [Consumption and charge](#consumption-and-charge) ·
-[Bill report](#bill-report) · [Tariffs](#tariffs) · [Delegates](#delegates) ·
-[Model call cost](#model-call-cost)
+[Bill report](#bill-report) · [Tariffs](#tariffs) · [Readings per day](#readings-per-day) ·
+[Delegates](#delegates) · [Model call cost](#model-call-cost)
 
 ## Terms
 
@@ -57,7 +57,8 @@ through, and the month-end reminder in [Workers](workers.md).
 | `reading_jump_multiple`: 5 | `config/app.json` | Daily-average multiple that questions a reading |
 | `reading_jump_ceiling_per_day`: 10, 200 | `config/app.json` | Daily use questioned, per type |
 | `prepaid_defaults`: 0, 0 | `config/app.json` | A new apartment's prepaid amounts; 0 is none |
-| 1 to 24 | `src/common/fields.py` | Months of a hint, and of a bill's span back from today |
+| `readings_per_day_default_months`: 3 | `config/app.json` | Months a readings count covers |
+| 1 to 24 | `src/common/fields.py` | Months of a hint, and of a span back from today |
 | 100 | `src/common/store.py` | Most rows one correction writes |
 | 4 MiB, JPEG or PNG | `src/handlers/api.py` | Largest accepted photo, after base64 decoding |
 | 200 | `src/common/store.py` | Messages `GET /chat` returns |
@@ -288,6 +289,26 @@ the effective date.
   charge the row changes, per meter, with its units and its charge now. The earlier charge is
   left out: a tariff changes only the charge on units the line already names, and a correction's
   card is where figures stand beside the ones they replace.
+
+## Readings per day
+
+`src/common/readings_per_day.py` counts readings for a `readings_per_day` request and writes
+nothing.
+
+- **Day.** A reading counts under its own date, the day the meter was read, not the day its photo
+  arrived, so a photo sent late fills the day of the visit; it counts toward its `recorded_by`
+  address.
+- **Period.** Named dates bound it, both included, ending today when no end is named. With no
+  start named it reaches back from its end the months named, 1 to 24, or
+  `readings_per_day_default_months` when the request names none. A start after the end is refused.
+- **Person.** A named address, lowercased, must be the owner's, a delegate's or one that
+  recorded a reading in the account, so a removed delegate's readings still count; any other is
+  refused. The delegates are loaded only for an owner, so a delegate asking knows the others by
+  their readings.
+- **Place.** The chosen apartments' meters count, retired ones included; a place that names no
+  apartment asks which, with "כל הדירות" among the buttons.
+- **Reply.** Days with no readings are left out; a day's people are ordered by count, highest
+  first.
 
 ## Delegates
 

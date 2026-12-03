@@ -129,13 +129,13 @@ keys and attributes.
 - `src/handlers/` — the Lambda entry points, `api.py`, `presignup.py` and `reminder.py`.
 - `src/common/` — the shared core: `engine.py` and `flows/` (the conversation, one module per card
   kind: `meter_photo`, `link_meter`, `bill`, `tariffs`, `correction`, `question`, `place_question`,
-  `delegates`), `listing.py` (the readings list), `fields.py` (the table of editable fields),
-  `corrections.py` and `account.py` (a correction planned on a copy of the account, and the rows it
-  writes), `billing.py` (pure bill arithmetic), `reminder.py` (what the month-end email tells an
-  owner), `store.py` and `paging.py` (DynamoDB), `files.py` (S3), `model.py` and `prompts.py` (the
-  model), `report.py` and `notify.py` (a bill's report and its email), `fonts/` (the font the PDF
-  ships with), `access.py`, `config.py`, `texts.py` (every Hebrew string), `dates.py`, `log.py`,
-  `ses_identity.py`, `webapi.py`.
+  `delegates`), `listing.py` (the readings list), `readings_per_day.py` (the readings counted per
+  day), `fields.py` (the table of editable fields), `corrections.py` and `account.py` (a correction
+  planned on a copy of the account, and the rows it writes), `billing.py` (pure bill arithmetic),
+  `reminder.py` (what the month-end email tells an owner), `store.py` and `paging.py` (DynamoDB),
+  `files.py` (S3), `model.py` and `prompts.py` (the model), `report.py` and `notify.py` (a bill's
+  report and its email), `fonts/` (the font the PDF ships with), `access.py`, `config.py`,
+  `texts.py` (every Hebrew string), `dates.py`, `log.py`, `ses_identity.py`, `webapi.py`.
 - `tests/` — pytest against moto's AWS fakes and a fake model; `engine_kit.py` seeds data and
   fixes the clock for the engine tests, and `test_owner_story.py` walks the owner's whole story.
   `intents.json` holds the recorded messages of a real-model check

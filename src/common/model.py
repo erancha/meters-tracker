@@ -123,6 +123,7 @@ class IntentResult(BaseModel):
         "cancel_bill",
         "update_bill",
         "list_readings",
+        "readings_per_day",
         "set_tariffs",
         "resend_reports",
         "add_delegate",
@@ -138,11 +139,13 @@ class IntentResult(BaseModel):
     name: str | None = None
     electricity_price: float | None = None
     water_price: float | None = None
-    # The e-mail address an add_delegate or remove_delegate request names
+    # The e-mail address an add_delegate or remove_delegate request names, or the person whose
+    # readings a readings_per_day request counts
     address: str | None = None
-    # A bill request's meter types, None for every type, and its span: the start and end dates
-    # it names; relative_span true for a span back from today, null otherwise, with months_back
-    # the months it names, None when it names no number
+    # A bill request's meter types, None for every type, and its span, which a readings_per_day
+    # request takes as its period: the start and end dates it names; relative_span true for a span
+    # back from today, null otherwise, with months_back the months it names, None when it names
+    # no number
     meter_types: list[Literal["water", "electricity"]] | None = None
     start_date: str | None = None
     end_date: str | None = None

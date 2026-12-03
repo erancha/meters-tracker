@@ -91,6 +91,11 @@ leaves the address bar once shown, so a reload lands on the landing page.
   readings newest first, marking the readings that start or end a bill, a reset and a late
   reading; no card, nothing changes. Several apartments are numbered by their order in the
   reply.
+- "כמה קריאות נרשמו בכל יום?", or "...בחודשיים האחרונים", "...בקדמית", or "כמה קריאות רשמה
+  dana@x.com?", counts the readings of each day by the person who recorded them: a line with the
+  period and its total, then a line per day with readings, newest first, such as
+  "03/12/2026 — 3: owner@x.com 2, dana@x.com 1". With no period named it covers the last three
+  months; no card, nothing changes.
 - A request whose apartment the app cannot tell, unknown or shared by two properties, asks
   "לאיזו דירה הכוונה?" with a button per apartment; tapping one, or writing its name, completes
   the request.

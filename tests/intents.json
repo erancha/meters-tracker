@@ -1901,5 +1901,133 @@
       }
     },
     "fields": {}
+  },
+  {
+    "message": "כמה קריאות נרשמו בכל יום?",
+    "card": null,
+    "today": "2026-12-03",
+    "intent": "readings_per_day",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "fields": {
+      "name": null,
+      "address": null,
+      "start_date": null,
+      "end_date": null,
+      "relative_span": null,
+      "months_back": null
+    }
+  },
+  {
+    "message": "כמה קריאות נרשמו בכל יום בחודשיים האחרונים?",
+    "card": null,
+    "today": "2026-12-03",
+    "intent": "readings_per_day",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "fields": {
+      "name": null,
+      "address": null,
+      "start_date": null,
+      "end_date": null,
+      "relative_span": true,
+      "months_back": 2
+    }
+  },
+  {
+    "message": "כמה קריאות נרשמו בין 1/10 ל־15/11?",
+    "card": null,
+    "today": "2026-12-03",
+    "intent": "readings_per_day",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "fields": {
+      "name": null,
+      "address": null,
+      "start_date": "2026-10-01",
+      "end_date": "2026-11-15",
+      "relative_span": null,
+      "months_back": null
+    }
+  },
+  {
+    "message": "כמה קריאות רשמה dana@x.com?",
+    "card": null,
+    "today": "2026-12-03",
+    "intent": "readings_per_day",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "fields": {
+      "name": null,
+      "address": "dana@x.com",
+      "start_date": null,
+      "end_date": null,
+      "relative_span": null,
+      "months_back": null
+    }
+  },
+  {
+    "message": "כמה קריאות נרשמו בכל יום בקדמית?",
+    "card": null,
+    "today": "2026-12-03",
+    "intent": "readings_per_day",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "fields": {
+      "name": "קדמית",
+      "address": null,
+      "start_date": null,
+      "end_date": null,
+      "relative_span": null,
+      "months_back": null
+    }
+  },
+  {
+    "message": "ורק של dana@x.com",
+    "card": null,
+    "today": "2026-12-03",
+    "intent": "readings_per_day",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "previous": {
+      "text": "כמה קריאות נרשמו בכל יום?",
+      "classified": {
+        "intent": "readings_per_day"
+      }
+    },
+    "fields": {
+      "name": null,
+      "address": "dana@x.com",
+      "start_date": null,
+      "end_date": null,
+      "relative_span": null,
+      "months_back": null
+    }
+  },
+  {
+    "message": "הצג את הקריאות של עורפית",
+    "card": null,
+    "today": "2026-12-03",
+    "intent": "list_readings",
+    "apartments": [
+      "קדמית",
+      "עורפית"
+    ],
+    "fields": {
+      "name": "עורפית",
+      "meter_types": null
+    }
   }
 ]

@@ -34,6 +34,7 @@ def test_app_config_values():
         "reading_jump_multiple": 5,
         "reading_jump_ceiling_per_day": {"water": 10, "electricity": 200},
         "prepaid_defaults": {"electricity": 0, "water": 0},
+        "readings_per_day_default_months": 3,
     }
 
 

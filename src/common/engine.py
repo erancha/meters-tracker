@@ -10,11 +10,11 @@ copy, and
 saved records, through a correction. A how-to question, a message fitting several records and a
 request the app lacks are answered alike on any card or none, and the card shows again. Any other
 answer goes to the card, and with nothing awaiting text is a request (a bill, a bill's cancel or
-update, a vacancy, tariffs, a readings list); a request names its previous one in the context, so
-a follow-up that narrows it repeats it; anything else is answered by ask_back, which says what the
-assistant can do or asks a question, and never only that it did not understand. A standby item (a
-request for tariffs) waits without blocking the queue: text with nothing awaiting is classified with
-its card as context, and only the answers it takes go to it.
+update, a vacancy, tariffs, a readings list or count); a request names its previous one in the
+context, so a follow-up that narrows it repeats it; anything else is answered by ask_back, which
+says what the assistant can do or asks a question, and never only that it did not understand. A
+standby item (a request for tariffs) waits without blocking the queue: text with nothing awaiting
+is classified with its card as context, and only the answers it takes go to it.
 
 A question comes first in the queue, whatever its seq, then a place question (which apartment a
 request means), then a correction, so the card of a change to saved records never waits behind an
@@ -55,7 +55,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
 
-from common import account, dates, listing, report, texts
+from common import account, dates, listing, readings_per_day, report, texts
 from common.access import OWNER, User
 from common.billing import span
 from common.fields import InvalidValue, UnknownField
@@ -138,10 +138,10 @@ FLOWS = {
 # The requests a follow-up may narrow ("only the front apartment"), whose classification the
 # message's row keeps for the next typed message.
 # Marking vacant writes at once, with no card, so no follow-up may repeat it.
-FOLLOWED_INTENTS = ("bill", "cancel_bill", "update_bill", "list_readings")
+FOLLOWED_INTENTS = ("bill", "cancel_bill", "update_bill", "list_readings", "readings_per_day")
 # The requests that only read the account, so a card awaiting its answer does not stand in
 # their way.
-LISTING_INTENTS = ("list_readings", "list_delegates")
+LISTING_INTENTS = ("list_readings", "list_delegates", "readings_per_day")
 # How many of the day's latest messages are read to find the user's message before this one; the
 # app's replies sit between them, so this reaches past a turn's several replies.
 PREVIOUS_LOOKBACK = 20
@@ -698,6 +698,8 @@ class Engine:
             return bill.update(self, user, intent)
         if intent.intent == "list_readings":
             return listing.request(self, user, intent)
+        if intent.intent == "readings_per_day":
+            return readings_per_day.request(self, user, intent)
         if intent.intent == "vacant":
             return bill.mark_vacant(self, user, intent)
         if intent.intent == "set_tariffs":

@@ -119,6 +119,11 @@ Intents:
   share that name, or the property's name for all its apartments. Leave name null when the
   message names no place; when it names one that matches no record, set name to the name as
   the message writes it. Set meter_types to the types it names, null for all
+- readings_per_day: how many readings were recorded each day, or by whom ("כמה קריאות נרשמו בכל
+  יום?", "מי רשם קריאות החודש?", "כמה קריאות רשמה dana@x.com בחודשיים האחרונים?"). Set the
+  period as for bill, leaving it null when the message names none. Set address to the person's
+  e-mail address as for add_delegate, and name to the place as for list_readings, each null when
+  the message names none. A request to see the readings themselves is list_readings
 - update_bill: recompute the apartment's latest bill with the current tariffs and prepaid
   amounts and send it again ("עדכן ושלח שוב את החשבון האחרון לדירה X", "עדכן את חשבון המים");
   set name as for vacant and meter_types to the types the message names, null when it names
