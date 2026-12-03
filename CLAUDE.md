@@ -64,3 +64,5 @@ docs/development.md explains the cost.
   without `--yes` it only prints the counts.
 - `tools/backup-restore.sh backup [folder] | restore <folder> | --cron [dir]` — copies the
   stack's rows and files to `backups/` and back; a restore asks for the stack name.
+- `tools/backup-report.sh <folder> [--out <file>]` — writes a backup folder's rows as one Markdown
+  page, `report.md` in the folder by default; needs no credentials.

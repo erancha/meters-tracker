@@ -127,7 +127,7 @@ stacks. [Development](docs/development.md) has the details.
   spend, SES verification, storing a model key, deleting both stacks while keeping the data
 
 Tools that work on the model or one stack's data (evaluations, a replay, an account reset,
-backups) are in [scripts/tools/](scripts/tools/README.md).
+backups and their Markdown report) are in [scripts/tools/](scripts/tools/README.md).
 
 ## Details
 

@@ -193,7 +193,8 @@ other provider's key stored.
 - [`test.sh`](../scripts/test.sh) — the quality gate, under [Backend tests](#backend-tests).
 - [`tools/`](../scripts/tools/README.md) — hands-on tools: one photo through the real model, the
   real-model checks under [By hand only](#by-hand-only-checks-with-the-real-model), an account
-  reset, and backups with a nightly cron entry. Each script's header documents it in full.
+  reset, backups with a nightly cron entry, and a backup's rows as a Markdown page. Each script's
+  header documents it in full.
 
 Beside them, `zip_lambda.py` packs the Lambda build for `deploy.sh`, and `app_stack.py` resolves
 a stack's tables, bucket and api function for the tools that work on a deployed stack.

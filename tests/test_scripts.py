@@ -426,6 +426,7 @@ REFUSED_ARGS = {
         ["restore", "--yes"],
         ["--cron", "a", "b"],
     ],
+    "tools/backup-report.sh": [[], ["a", "b"], ["--bogus", "a"], ["a", "--out"]],
     "aws-helper.sh": [[], ["--logs"], ["--logs", "api", "dev", "extra"], ["--xray", "dev"]],
     "deploy.sh": [["dev"], ["--bogus"]],
     "lib/app-config.sh": [["dev"]],
