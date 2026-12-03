@@ -28,11 +28,11 @@ def test_lists_every_apartment_with_its_meters_and_readings_newest_first(env, dd
     _two_apartments(kit)
     indent = texts.LIST_INDENT
     assert _list(kit) == [
-        "הגפן 7 / קדמית",
+        "1. הגפן 7 / קדמית",
         f"{indent}{texts.meter_name('water', 'W-1')}:",
         f"{indent * 2}01/10/2026: 900",
         "",
-        "לאונר 18 / עורפית",
+        "2. לאונר 18 / עורפית",
         f"{indent}{texts.meter_name('electricity', 'עורפית')}:",
         f"{indent * 2}26/11/2026: 56,756",
         f"{indent * 2}25/12/2025: 54,176",
@@ -80,7 +80,7 @@ def test_meter_types_keep_only_those_meters(env, ddb):
     _two_apartments(kit)
     listed = _list(kit, meter_types=["water"])
     assert texts.meter_name("electricity", "עורפית") + ":" not in [line.strip() for line in listed]
-    assert "לאונר 18 / עורפית" in listed
+    assert "2. לאונר 18 / עורפית" in listed
     assert f"{texts.LIST_INDENT}{texts.NO_METERS}" in listed
 
 
@@ -124,6 +124,6 @@ def test_a_listing_asked_while_a_card_waits_is_answered_then_the_card_shows_agai
     kit.model.queue(IntentResult(intent="list_readings"))
     result = kit.say("הצג את כל הדירות")
     listing, shown = result.replies
-    assert listing.text.split("\n")[0] == "הגפן 7 / קדמית"
+    assert listing.text.split("\n")[0] == "1. הגפן 7 / קדמית"
     assert shown.card == waiting
     assert result.snapshot.card == waiting

@@ -89,7 +89,8 @@ leaves the address bar once shown, so a reload lands on the landing page.
   or "לאילו דירות כלול מים וחשמל בשכר הדירה?", lists the apartments those words name, each with
   the monthly amounts its rent includes, when it includes any, and each meter of it with its
   readings newest first, marking the readings that start or end a bill, a reset and a late
-  reading; no card, nothing changes.
+  reading; no card, nothing changes. Several apartments are numbered by their order in the
+  reply.
 - A request whose apartment the app cannot tell, unknown or shared by two properties, asks
   "לאיזו דירה הכוונה?" with a button per apartment; tapping one, or writing its name, completes
   the request.

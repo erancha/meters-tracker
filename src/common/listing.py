@@ -3,7 +3,8 @@ amounts its rent includes, when it includes any, and each meter of it with its r
 first, as one plain reply rendered from stored data.
 
 - request / readings_reply: a list_readings request, asking which apartment when its name records
-  none, and the listing of the apartments it names, filtered by meter types
+  none, and the listing of the apartments it names, filtered by meter types and numbered by
+  their order in the reply when there are several
 - marks: what a reading is to the bills, a bill's start or end, a reset, or late history
 """
 
@@ -73,9 +74,13 @@ def request(engine, user, intent) -> list[Reply]:
 
 
 def readings_reply(state: Account, chosen: list[dict], meter_types: list | None) -> str:
-    """The listing of chosen apartments; meter_types None lists every type."""
+    """The listing of chosen apartments, numbered when more than one; meter_types None lists
+    every type."""
     chosen = list(chosen)
     types = list(METER_TYPES) if meter_types is None else meter_types
     chosen.sort(key=lambda a: account.place_name(state, a))
     blocks = [_apartment_lines(state, a, types) for a in chosen]
+    if len(blocks) > 1:
+        for position, block in enumerate(blocks, start=1):
+            block[0] = f"{position}. {block[0]}"
     return "\n".join(line for i, block in enumerate(blocks) for line in ([""] if i else []) + block)
