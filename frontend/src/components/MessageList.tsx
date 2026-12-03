@@ -9,8 +9,12 @@
  * lightbox. A user message shows its date and time, its latest retry's time, and a retry button
  * while it has failed.
  *
- * The thread keeps its end in view: whenever the list changes size (a bubble or the thinking
- * line appears, a photo decodes, the window reflows) the page scrolls to its bottom. The
+ * The thinking line's row is always the thread's last, invisible and blank while no turn is in
+ * flight, so the line shows and goes without moving a card whose buttons the owner is about to
+ * press.
+ *
+ * The thread keeps its end in view: whenever the list changes size (a bubble appears, a photo
+ * decodes, the window reflows) the page scrolls to its bottom. The
  * composer sticks to the viewport's bottom, so the end is the page's bottom, not the last
  * bubble's edge. The thread places the page itself, so a reload does not restore the browser's
  * remembered position over it. A focus scrolls the thread to the message it names and highlights
@@ -139,11 +143,12 @@ export function MessageList({
           <CardView card={live} onChoose={(o) => onChoose(live, o)} disabled={choosing} />
         </li>
       )}
-      {working && (
-        <li className="msg bot thinking" role="status">
-          <p className="muted">{texts.thinking}<span className="dots" aria-hidden="true" /></p>
-        </li>
-      )}
+      <li className={`msg bot thinking${working ? "" : " idle"}`}
+          role={working ? "status" : undefined}>
+        <p className="muted">
+          {working ? <>{texts.thinking}<span className="dots" aria-hidden="true" /></> : "\u00a0"}
+        </p>
+      </li>
     </ul>
   );
 }

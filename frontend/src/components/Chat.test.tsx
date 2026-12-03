@@ -117,6 +117,21 @@ describe("Chat", () => {
     await waitFor(() => expect(screen.queryByText(texts.thinking)).not.toBeInTheDocument());
   });
 
+  it("keeps the thinking line's row while idle, so a card holds its place when the line shows", async () => {
+    const { api } = setup({ messages: [cardMessage()], snapshot: snapshot(card()) });
+    (api.postTurn as Mock).mockReturnValue(new Promise(() => {}));
+    await screen.findByRole("button", { name: "אישור" });
+
+    const row = document.querySelector(".msg.thinking");
+    expect(row).toHaveClass("idle");
+    expect(row).not.toHaveTextContent(texts.thinking);
+
+    await userEvent.type(screen.getByRole("textbox"), "שלום{Enter}");
+
+    await waitFor(() => expect(row).toHaveTextContent(texts.thinking));
+    expect(row).not.toHaveClass("idle");
+  });
+
   it("shows the thinking line while a photo is still being read, with no card shown", async () => {
     setup({ messages: [], snapshot: snapshot(null, queued(1)) });
 

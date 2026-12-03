@@ -201,6 +201,7 @@ body { margin: 0; background: #f6f8f9; }
 #root .text, #root .msg { overflow-wrap: anywhere; }
 #root .msg img { max-width: 100%; }
 
+#root .msg.thinking.idle { visibility: hidden; }
 #root .msg.thinking .dots::after { content: "…"; display: inline-block; animation: thinking 1.2s steps(4) infinite; overflow: hidden; vertical-align: bottom; width: 0; }
 @keyframes thinking { to { width: 1.2em; } }
 @media (prefers-reduced-motion: reduce) { #root .msg.thinking .dots::after { animation: none; width: auto; } }
