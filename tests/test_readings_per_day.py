@@ -51,7 +51,7 @@ def test_counts_keep_the_period_inclusive(env, ddb):
     ]
 
 
-def test_counts_keep_only_the_named_person(env, ddb):
+def test_counts_keep_only_the_people_given(env, ddb):
     kit = Kit()
     kit.meter(
         kit.apartment(),
@@ -60,7 +60,7 @@ def test_counts_keep_only_the_named_person(env, ddb):
         [_by("2026-11-10", 1, "a@x.com"), _by("2026-11-11", 2, "b@x.com")],
     )
     state = _state(kit)
-    assert readings_per_day.counts(state, state.apartments, START, END, "b@x.com") == [
+    assert readings_per_day.counts(state, state.apartments, START, END, {"b@x.com"}) == [
         (date(2026, 11, 11), [("b@x.com", 1)]),
     ]
 

@@ -95,7 +95,8 @@ leaves the address bar once shown, so a reload lands on the landing page.
   dana@x.com?", counts the readings of each day by the person who recorded them: a line with the
   period and its total, then a line per day with readings, newest first, such as
   "03/12/2026 — 3: owner@x.com 2, dana@x.com 1". With no period named it covers the last three
-  months; no card, nothing changes.
+  months; no card, nothing changes. A delegate who asks sees only their own readings and the
+  owner's.
 - A request whose apartment the app cannot tell, unknown or shared by two properties, asks
   "לאיזו דירה הכוונה?" with a button per apartment; tapping one, or writing its name, completes
   the request.

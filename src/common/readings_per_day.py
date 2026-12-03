@@ -6,13 +6,15 @@ rendered from stored data.
   the meter was read
 - reply: the period's header and total, then a line per day
 - request: a readings_per_day request, its period (named dates, or months back from its end),
-  its person and its place, asking which apartment when the place names none
+  its person and its place, asking which apartment when the place names none; the owner sees
+  everyone in the account, a delegate only their own readings and the owner's
 """
 
 from collections import Counter, defaultdict
 from datetime import date
 
 from common import account, texts
+from common.access import OWNER
 from common.account import Account
 from common.dates import add_months, parse_iso
 from common.fields import MAX_MONTHS, MIN_MONTHS
@@ -20,10 +22,10 @@ from common.flows import Reply, place_question
 
 
 def counts(
-    state: Account, apartments: list[dict], start: date, end: date, person: str | None
+    state: Account, apartments: list[dict], start: date, end: date, people: set[str] | None
 ) -> list[tuple[date, list[tuple[str, int]]]]:
     """The days from start to end, both included, on which the apartments' meters, retired ones
-    included, have readings; person None counts everyone."""
+    included, have readings recorded by people; people None counts everyone."""
     chosen = {a["id"] for a in apartments}
     # Key: the day read; value: how many readings each address recorded on it
     days: dict[date, Counter] = defaultdict(Counter)
@@ -32,7 +34,7 @@ def counts(
             continue
         for r in state.readings[meter["serial"]]:
             day = parse_iso(r["date"])
-            if start <= day <= end and person in (None, r["recorded_by"]):
+            if start <= day <= end and (people is None or r["recorded_by"] in people):
                 days[day][r["recorded_by"]] += 1
     return [
         (day, sorted(days[day].items(), key=lambda pair: (-pair[1], pair[0])))
@@ -64,12 +66,28 @@ def _period(engine, intent) -> tuple[date, date]:
     return add_months(end, -months), end
 
 
-def _known_people(user, state: Account) -> set[str]:
-    """The owner, the delegates, the user asking, and everyone who recorded a reading, a removed
-    delegate included; the delegates are loaded only for an owner, so a delegate asking knows the
-    others by their readings."""
+def _known_people(state: Account) -> set[str]:
+    """The delegates, which the account holds only for the owner, and everyone who recorded a
+    reading, a removed delegate included."""
     recorded = {r["recorded_by"] for readings in state.readings.values() for r in readings}
-    return {user.account, user.email, *(d["email"] for d in state.delegates), *recorded}
+    return {*(d["email"] for d in state.delegates), *recorded}
+
+
+def _refusal(user, state: Account, person: str) -> Reply | None:
+    """The reply refusing a named person the user may not count: for the owner, one nobody in the
+    account is; for a delegate, anyone but themselves and the owner."""
+    if user.role == OWNER:
+        known = person == user.account or person in _known_people(state)
+        return None if known else Reply(texts.per_day_unknown_person(person))
+    return None if person in (user.email, user.account) else Reply(texts.per_day_delegate_limit())
+
+
+def _people(user, person: str | None) -> set[str] | None:
+    """Whose readings the count keeps: the named person; else everyone, None, for the owner, and
+    only their own and the owner's for a delegate."""
+    if person is not None:
+        return {person}
+    return None if user.role == OWNER else {user.email, user.account}
 
 
 def request(engine, user, intent) -> list[Reply]:
@@ -89,6 +107,8 @@ def request(engine, user, intent) -> list[Reply]:
     if start > end:
         return [Reply(texts.per_day_dates_reversed(start, end))]
     person = None if intent.address is None else intent.address.strip().lower()
-    if person is not None and person not in _known_people(user, state):
-        return [Reply(texts.per_day_unknown_person(person))]
-    return [Reply(reply(counts(state, chosen, start, end, person), start, end))]
+    refusal = None if person is None else _refusal(user, state, person)
+    if refusal is not None:
+        return [refusal]
+    people = _people(user, person)
+    return [Reply(reply(counts(state, chosen, start, end, people), start, end))]

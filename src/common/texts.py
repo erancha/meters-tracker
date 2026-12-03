@@ -719,6 +719,10 @@ def per_day_unknown_person(address) -> str:
     return f"{address} לא עובד בחשבון ולא רשם בו קריאות."
 
 
+def per_day_delegate_limit() -> str:
+    return "אפשר לספור רק את הקריאות שלך ושל בעל החשבון."
+
+
 def per_day_header(start: date, end: date, total: int) -> str:
     return f"קריאות בין {fmt(start)} ל־{fmt(end)}: {total}"
 

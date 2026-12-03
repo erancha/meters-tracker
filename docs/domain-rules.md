@@ -301,10 +301,10 @@ nothing.
 - **Period.** Named dates bound it, both included, ending today when no end is named. With no
   start named it reaches back from its end the months named, 1 to 24, or
   `readings_per_day_default_months` when the request names none. A start after the end is refused.
-- **Person.** A named address, lowercased, must be the owner's, a delegate's or one that
-  recorded a reading in the account, so a removed delegate's readings still count; any other is
-  refused. The delegates are loaded only for an owner, so a delegate asking knows the others by
-  their readings.
+- **Person.** The owner counts everyone in the account; a named address, lowercased, must be
+  the owner's, a delegate's or one that recorded a reading there, so a removed delegate's
+  readings still count, and any other is refused. A delegate counts only their own readings and
+  the owner's, and naming anyone else is refused.
 - **Place.** The chosen apartments' meters count, retired ones included; a place that names no
   apartment asks which, with "כל הדירות" among the buttons.
 - **Reply.** Days with no readings are left out; a day's people are ordered by count, highest

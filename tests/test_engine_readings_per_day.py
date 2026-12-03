@@ -104,19 +104,43 @@ def test_removed_delegate_with_readings_is_known(env, ddb):
     ]
 
 
-def test_delegate_asking_sees_every_person(env, ddb):
+def test_a_delegate_sees_only_their_own_and_the_owners_readings(env, ddb):
     kit = Kit(today=TODAY, user=User(email="dana@x.com", account=ACCOUNT, role=DELEGATE))
     kit.meter(
         kit.apartment(),
         "W-1",
         "water",
-        [_by("2026-11-10", 1, "dana@x.com", hour="09"), reading("2026-11-10", 2)],
+        [
+            _by("2026-11-10", 1, "dana@x.com", hour="09"),
+            _by("2026-11-10", 2, "eli@x.com", hour="10"),
+            _by("2026-11-11", 3, "eli@x.com"),
+            reading("2026-11-10", 4),
+        ],
     )
     assert _lines(kit)[1:] == [
         texts.per_day_line(date(2026, 11, 10), 2, [("dana@x.com", 1), (ACCOUNT, 1)]),
     ]
     assert _lines(kit, address=ACCOUNT)[1:] == [
         texts.per_day_line(date(2026, 11, 10), 1, [(ACCOUNT, 1)]),
+    ]
+
+
+def test_a_delegate_naming_another_delegate_is_refused(env, ddb):
+    kit = Kit(today=TODAY, user=User(email="dana@x.com", account=ACCOUNT, role=DELEGATE))
+    kit.meter(kit.apartment(), "W-1", "water", [_by("2026-11-11", 3, "eli@x.com")])
+    assert _ask(kit, address="eli@x.com") == texts.per_day_delegate_limit()
+
+
+def test_the_owner_sees_every_delegate(env, ddb):
+    kit = Kit(today=TODAY)
+    kit.meter(
+        kit.apartment(),
+        "W-1",
+        "water",
+        [_by("2026-11-10", 1, "dana@x.com", hour="09"), _by("2026-11-10", 2, "eli@x.com")],
+    )
+    assert _lines(kit)[1:] == [
+        texts.per_day_line(date(2026, 11, 10), 2, [("dana@x.com", 1), ("eli@x.com", 1)]),
     ]
 
 
