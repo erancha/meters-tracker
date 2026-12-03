@@ -116,7 +116,9 @@ one, then the summary:
 - **List the readings.** A typed `list_readings` names a place and meter types, either optional;
   the model resolves the place with `find_records` to its recorded name: an apartment,
   "property / apartment", or a property for all its apartments. The reply, rendered by
-  `src/common/listing.py`, lists each apartment's meters and their readings newest first.
+  `src/common/listing.py`, lists each apartment's meters and their readings newest first. With a
+  card waiting, the list is answered all the same and the card shows again after it, as it does
+  for a typed `list_delegates`.
 - **A follow-up.** A request (`bill`, `cancel_bill`, `update_bill`, `list_readings`) keeps its
   classification on its message; a vacancy, which writes with no card, is never followed. The next
   typed message of the same day, with no card waiting, is classified with that request's text and

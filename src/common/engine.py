@@ -139,6 +139,9 @@ FLOWS = {
 # message's row keeps for the next typed message.
 # Marking vacant writes at once, with no card, so no follow-up may repeat it.
 FOLLOWED_INTENTS = ("bill", "cancel_bill", "update_bill", "list_readings")
+# The requests that only read the account, so a card awaiting its answer does not stand in
+# their way.
+LISTING_INTENTS = ("list_readings", "list_delegates")
 # How many of the day's latest messages are read to find the user's message before this one; the
 # app's replies sit between them, so this reaches past a turn's several replies.
 PREVIOUS_LOOKBACK = 20
@@ -615,7 +618,9 @@ class Engine:
         answers and shows no card of its own, item's card shows again, as a card edit that
         changes nothing does. The intents answered alike everywhere, those of ask_back and a
         request to send the failed reports again, skip answer; item's card shows again after
-        their reply."""
+        their reply. A listing asked while item's card awaits its answer skips answer too, and
+        the card shows again after it, unless the listing asked which place it means with a
+        card of its own."""
         if intent.intent in (*ASK_BACK_INTENTS, "resend_reports"):
             if intent.intent == "resend_reports":
                 replies = self._resend_on_request(user)
@@ -623,6 +628,11 @@ class Engine:
                 replies = ask_back(self, user, intent)
             shown = [] if item is None else [card_reply(self.flow(item).card(item))]
             return [*replies, *shown]
+        if intent.intent in LISTING_INTENTS and item is not None and item["status"] == AWAITING:
+            replies = self.request(user, intent)
+            if any(reply.card is not None for reply in replies):
+                return replies
+            return [*replies, card_reply(self.flow(item).card(item))]
         if intent.intent != "edit":
             return answer(intent)
         on_item, on_records = [], []

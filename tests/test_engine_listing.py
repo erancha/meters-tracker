@@ -5,7 +5,7 @@ its apartments, meter types that filter the meters, and marks on a bill's edges 
 from engine_kit import Kit, reading
 
 from common import texts
-from common.model import IntentResult
+from common.model import IntentResult, Operation
 
 
 def _list(kit, name=None, meter_types=None) -> list[str]:
@@ -110,3 +110,17 @@ def test_a_name_lists_only_the_apartment_recorded_under_it(env, ddb):
     kit.meter(upper, "E-2", "electricity", [reading("2026-10-01", 700)])
     listed = _list(kit, name="קדמית")
     assert "לאונר 18 / קדמית עליונה" not in listed
+
+
+def test_a_listing_asked_while_a_card_waits_is_answered_then_the_card_shows_again(env, ddb):
+    kit = Kit()
+    back, _ = _two_apartments(kit)
+    delete = Operation(action="delete", target=f"apartment|{back['id']}", field=None, value=None)
+    kit.model.queue(IntentResult(intent="edit", operations=[delete]))
+    waiting = kit.say("מחק את הדירה העורפית").snapshot.card
+    kit.model.queue(IntentResult(intent="list_readings"))
+    result = kit.say("הצג את כל הדירות")
+    listing, shown = result.replies
+    assert listing.text.split("\n")[0] == "הגפן 7 / קדמית"
+    assert shown.card == waiting
+    assert result.snapshot.card == waiting
