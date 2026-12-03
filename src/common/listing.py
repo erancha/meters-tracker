@@ -1,6 +1,6 @@
 """The saved readings listed for the owner: every apartment a request names, with the monthly
-amounts its rent includes and each meter of it with its readings newest first, as one plain reply
-rendered from stored data.
+amounts its rent includes, when it includes any, and each meter of it with its readings newest
+first, as one plain reply rendered from stored data.
 
 - request / readings_reply: a list_readings request, asking which apartment when its name records
   none, and the listing of the apartments it names, filtered by meter types
@@ -41,10 +41,9 @@ def _apartment_lines(state: Account, apartment: dict, meter_types: list) -> list
     # Live meters first, then the ones they replaced.
     meters.sort(key=lambda m: (m["retired_at"] is not None, m["type"], m["serial"]))
     prepaid = {kind: apartment[field] for kind, field in PREPAID_FIELDS.items()}
-    lines = [
-        account.place_name(state, apartment),
-        f"{texts.LIST_INDENT}{texts.prepaid_line(prepaid)}",
-    ]
+    lines = [account.place_name(state, apartment)]
+    if any(prepaid.values()):
+        lines.append(f"{texts.LIST_INDENT}{texts.prepaid_line(prepaid)}")
     if not meters:
         return [*lines, f"{texts.LIST_INDENT}{texts.NO_METERS}"]
     starts, ends = _bill_edges(state, apartment["id"])

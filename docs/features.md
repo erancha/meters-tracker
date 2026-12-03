@@ -87,9 +87,9 @@ leaves the address bar once shown, so a reload lands on the landing page.
   both in one message, through the usual correction card.
 - "הצג את הדירות", "הצג את כל הקריאות", or "...של עורפית בלאונר 18" or "קריאות המים של קדמית",
   or "לאילו דירות כלול מים וחשמל בשכר הדירה?", lists the apartments those words name, each with
-  the monthly amounts its rent includes and each meter of it with its readings newest first,
-  marking the readings that start or end a bill, a reset and a late reading; no card, nothing
-  changes.
+  the monthly amounts its rent includes, when it includes any, and each meter of it with its
+  readings newest first, marking the readings that start or end a bill, a reset and a late
+  reading; no card, nothing changes.
 - A request whose apartment the app cannot tell, unknown or shared by two properties, asks
   "לאיזו דירה הכוונה?" with a button per apartment; tapping one, or writing its name, completes
   the request.
