@@ -347,10 +347,11 @@ def answer(engine, user, item, action) -> list[Reply]:
 
 def _match_property(engine, user, data):
     """Sets what the typed property name means in the account, and the names the next question
-    lists: the account's properties until one is named, then that property's apartments."""
+    lists, in alphabetical order: the account's properties until one is named, then that
+    property's apartments."""
     properties = engine.store.properties(user.account)
     if data["property"] is None:
-        data["choices"] = [p["name"] for p in properties]
+        data["choices"] = sorted(p["name"] for p in properties)
         return
     matches = [p for p in properties if p["name"] == data["property"]]
     data.update(property_new=not matches, property_id=None, choices=[])
@@ -359,11 +360,11 @@ def _match_property(engine, user, data):
     if matches:
         [prop] = matches
         data["property_id"] = prop["id"]
-        data["choices"] = [
+        data["choices"] = sorted(
             a["name"]
             for a in engine.store.apartments(user.account)
             if a["property_id"] == prop["id"]
-        ]
+        )
 
 
 def _match_apartment(engine, user, data):

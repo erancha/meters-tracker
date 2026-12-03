@@ -377,6 +377,24 @@ def test_the_place_questions_offer_existing_names_as_buttons(env, ddb):
     assert kit.choose("name_0").snapshot.card["kind"] == "link"
 
 
+def test_the_place_questions_offer_the_existing_names_in_alphabetical_order(env, ddb):
+    kit = Kit()
+    first = kit.store.put_property(ACCOUNT, "נחמיה")
+    kit.store.put_property(ACCOUNT, "לאונר 18")
+    prepaid = {"electricity": None, "water": None}
+    for name in ("קדמי מרתף", "אחורי כניסה", "נחמיה", "אחורי מרפסת"):
+        kit.store.put_apartment(ACCOUNT, first["id"], name, 2, prepaid)
+    card = kit.send_photo(water(serial="W-9")).snapshot.card
+    assert [o["label"] for o in card["options"]] == ["לאונר 18", "נחמיה"]
+    card = kit.choose("name_1").snapshot.card
+    assert [o["label"] for o in card["options"]] == [
+        "אחורי כניסה",
+        "אחורי מרפסת",
+        "נחמיה",
+        "קדמי מרתף",
+    ]
+
+
 def test_the_apartment_question_offers_the_label_written_beside_the_meter(env, ddb):
     kit = Kit([edit("property", "לאונר 18")])
     kit.apartment(name="קדמית", property_name="לאונר 18")

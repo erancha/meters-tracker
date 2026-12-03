@@ -70,7 +70,8 @@ leaves the address bar once shown, so a reload lands on the landing page.
   consumption and the meter's usual figure before it is saved; confirm saves it, a typed value
   corrects it. A value typed that is the meter's own serial is answered as the serial, and the
   card asks for the reading.
-- The new-meter questions offer each existing property and apartment as a button. A typed name
+- The new-meter questions offer each existing property and apartment as a button, in
+  alphabetical order. A typed name
   that is a prefix of an existing one, or two letters or fewer from it, gets a card asking which
   was meant, with the existing name highlighted and a button for a new one by the typed name.
 - A bill is asked for in a sentence ("סכם את הצריכה לדירה קדמית", "חשבון מים בלבד לדירה
