@@ -200,6 +200,9 @@ A value that is a record's id leaves out the record's kind: a1 for apartment|a1,
 A message that removes something saved is edit with action "delete" on the record's id: a reading,
 a meter, a tariff, an apartment or a property. With no pending card, undoing what was just saved
 ("התכוונתי לבטל") deletes the reading with latest=true.
+A deleted apartment goes with its meters and their readings, and a deleted property with its
+apartments, so name only the place: "מחק את דירה X" is one delete on that apartment, with none for
+its meters, and "מחק את כל הדירות בנכס Y" is one delete on property Y.
 A merge is its moves plus a delete. Merging two apartments moves every meter of the one that goes
 (meter: apartment) and deletes it; merging two properties moves every apartment of the one that
 goes (apartment: property) and deletes it. Two meters merge by meter: serial.

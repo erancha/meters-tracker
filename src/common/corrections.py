@@ -10,7 +10,8 @@ Core pieces:
   read it
 - REWRITES: per (record, field), what setting a field does when it reaches past its own attribute:
   a meter's serial, type, apartment or display, a reading's date or meter, a tariff's date
-- DELETES: per record kind, what deleting a record does; a delegate has none
+- DELETES: per record kind, what deleting a record does: an apartment goes with its meters and
+  their readings, a property with its apartments; a delegate has none
 - check: compares the two copies for refusals (no confirmation possible) and warnings (card lines),
   so a rewrite only moves records and the rules that forbid a result live in one place. A plan with
   a refusal compares no figures, since its copy may hold what the figures cannot be read from
@@ -453,32 +454,38 @@ def _delete_reading(state: Account, target: Target):
     _drop_if_emptied(state, _meter(state, serial))
 
 
-def _delete_meter(state: Account, target: Target):
+def _sweep_meter(state: Account, meter):
     """Its readings go at once, so the meter goes by the rule of a meter's last reading."""
-    state.readings[target.id].clear()
-    _drop_if_emptied(state, _record(state, target))
+    state.readings[meter["serial"]].clear()
+    _drop_if_emptied(state, meter)
+
+
+def _delete_meter(state: Account, target: Target):
+    _sweep_meter(state, _record(state, target))
+
+
+def _remove_apartment(state: Account, apartment):
+    """Its meters go with their readings, and the last one takes the apartment and a property it
+    leaves empty, by the rule of a meter's last reading. An apartment with no meter goes alone and
+    its property stays. The bills go with the apartment, so check refuses one that had any."""
+    for meter in [m for m in state.meters if m["apartment_id"] == apartment["id"]]:
+        _sweep_meter(state, meter)
+    if apartment in state.apartments:
+        state.apartments.remove(apartment)
+        del state.bills[apartment["id"]]
 
 
 def _delete_apartment(state: Account, target: Target):
-    """Refused while it holds a meter; with none, it has no bill either."""
-    apartment = _record(state, target)
-    held = [
-        texts.meter_name(m["type"], m["serial"])
-        for m in state.meters
-        if m["apartment_id"] == target.id
-    ]
-    if held:
-        raise _Refused(texts.apartment_holds_meters(apartment["name"], held))
-    state.apartments.remove(apartment)
-    del state.bills[target.id]
+    _remove_apartment(state, _record(state, target))
 
 
 def _delete_property(state: Account, target: Target):
+    """Its apartments go with what they hold; the last one that held a meter takes the property."""
     prop = _record(state, target)
-    held = [a["name"] for a in state.apartments if a["property_id"] == target.id]
-    if held:
-        raise _Refused(texts.property_holds_apartments(prop["name"], held))
-    state.properties.remove(prop)
+    for apartment in [a for a in state.apartments if a["property_id"] == target.id]:
+        _remove_apartment(state, apartment)
+    if prop in state.properties:
+        state.properties.remove(prop)
 
 
 def _delete_tariff(state: Account, target: Target):
@@ -570,20 +577,32 @@ def _parsed(state: Account, field, operation: Operation, today: date, old):
     return value
 
 
-def _deletion_line(state: Account, target: Target, record) -> str:
+def _swept_readings(before: Account, operations: list[Operation]) -> Counter:
+    """Serial -> how many of the meter's readings no operation deletes or moves by name: the
+    readings that go with the meter when it is deleted, with no line of their own on the card. An
+    operation whose target does not parse is left for its own application to refuse."""
+    swept = Counter({m["serial"]: len(before.readings[m["serial"]]) for m in before.meters})
+    for operation in operations:
+        kind, _, rest = operation.target.partition("|")
+        if kind == "reading" and (operation.action == "delete" or operation.field == "serial"):
+            swept[rest.partition("|")[0]] -= 1
+    return swept
+
+
+def _deletion_line(state: Account, target: Target, record, swept: Counter) -> str:
     if target.record == "property":
         return texts.property_removed(record["name"])
     if target.record == "apartment":
         return texts.apartment_removed(record["name"])
     if target.record == "meter":
-        return texts.meter_removed(record["type"], record["serial"])
+        return texts.meter_removed(record["type"], record["serial"], swept[record["serial"]])
     label = _record_label(state, target, record)
     if target.record == "reading":
         return texts.reading_removed(label, record["value"])
     return texts.tariff_removed(label)
 
 
-def _deleted(before: Account, state: Account, operation: Operation) -> Deletion:
+def _deleted(before: Account, state: Account, operation: Operation, swept: Counter) -> Deletion:
     """Deletes the record the model named. One an earlier operation of the plan already removed
     counts as done and keeps its line, as a message naming a meter and its reading means both."""
     target, record = _located(before, operation)
@@ -591,15 +610,16 @@ def _deleted(before: Account, state: Account, operation: Operation) -> Deletion:
         raise _Refused(texts.delegate_not_removable(target.id))
     if target.id in account.records(state, target.record):
         DELETES[target.record](state, target)
-    return Deletion(_deletion_line(before, target, record))
+    return Deletion(_deletion_line(before, target, record, swept))
 
 
 def _applied(
-    before: Account, state: Account, operation: Operation, today: date
+    before: Account, state: Account, operation: Operation, today: date, swept: Counter
 ) -> Change | Deletion | None:
-    """Applies the operation to state; None for a set whose field already holds the value."""
+    """Applies the operation to state; None for a set whose field already holds the value. swept
+    is _swept_readings of the plan."""
     if operation.action == "delete":
-        return _deleted(before, state, operation)
+        return _deleted(before, state, operation, swept)
     target, record = _located(state, operation)
     field = field_for(target.record, operation.field)
     if (field.record, field.name) not in _ATTRIBUTES:
@@ -1070,12 +1090,12 @@ def _late_warnings(before: Account, after: Account) -> list[str]:
     return warnings
 
 
-def _removal_lines(before: Account, after: Account) -> list[str]:
+def _removal_lines(before: Account, after: Account, swept: Counter) -> list[str]:
     """Every record the change removes rather than renames, and every replacement it undoes."""
     earlier = account.records(before, "meter")
     known = {s for m in after.meters for s in (m["serial"], *m["former_serials"])}
     lines = [
-        texts.meter_removed(m["type"], m["serial"])
+        texts.meter_removed(m["type"], m["serial"], swept[m["serial"]])
         for m in before.meters
         if m["serial"] not in known
     ]
@@ -1103,7 +1123,7 @@ def _removal_lines(before: Account, after: Account) -> list[str]:
     return lines
 
 
-def check(before: Account, after: Account) -> tuple[list[str], list[str]]:
+def check(before: Account, after: Account, swept: Counter) -> tuple[list[str], list[str]]:
     """The refusals and warnings of the change from before to after. A value out of order is a
     warning, because fixing two wrong readings passes through an out-of-order state. The bills'
     check speaks only where no other rule did, and a reading turned late is named only when
@@ -1125,7 +1145,7 @@ def check(before: Account, after: Account) -> tuple[list[str], list[str]]:
         *_order_warnings(before, after),
         *display_warnings,
         *([] if refusals else _late_warnings(before, after)),
-        *_removal_lines(before, after),
+        *_removal_lines(before, after, swept),
         *_access_lines(before, after),
     ]
     return refusals, warnings
@@ -1213,15 +1233,16 @@ def plan(before: Account, operations: list[Operation], today: date, role: str) -
     rows is a refusal naming its size."""
     after = before.copy()
     ordered = _in_application_order(operations)
+    swept = _swept_readings(before, ordered)
     try:
         _refuse_for_role(ordered, role)
         _refuse_crossing_serials(before, ordered)
-        applied = [_applied(before, after, operation, today) for operation in ordered]
+        applied = [_applied(before, after, operation, today, swept) for operation in ordered]
         _refuse_removal_for_role(before, after, role)
     except _Refused as refused:
         return Plan(after, [], [], [str(refused)], [])
     changes = [change for change in applied if change is not None]
-    refusals, warnings = check(before, after)
+    refusals, warnings = check(before, after, swept)
     if refusals:
         return Plan(after, changes, [], refusals, warnings)
     rebill(after)

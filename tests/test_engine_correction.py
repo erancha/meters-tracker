@@ -742,7 +742,7 @@ def test_a_deleted_meter_goes_on_confirmation_with_its_readings(env, ddb):
     apartment = _seeded(kit)
     kit.meter(apartment, "E-1", "electricity", [reading("2026-08-01", 5)], display_choice=0)
     card = _say(kit, _deleting("meter|E-1")).snapshot.card
-    assert card["lines"].count(texts.meter_removed("electricity", "E-1")) == 1
+    assert card["lines"].count(texts.meter_removed("electricity", "E-1", 1)) == 1
     kit.choose("confirm")
     assert kit.store.meter(ACCOUNT, "E-1") is None
     assert kit.readings("E-1") == []
@@ -753,10 +753,23 @@ def test_a_refused_delete_shows_no_card_and_says_what_to_do(env, ddb):
     apartment = _seeded(kit)
     result = _say(kit, _deleting(f"apartment|{apartment['id']}"))
     assert result.snapshot.card is None
-    assert result.replies[-1].text == texts.apartment_holds_meters(
-        "עורף", [texts.meter_name("water", SERIAL)]
+    assert result.replies[-1].text == texts.billed_meter_locked(
+        "water", SERIAL, "עורף", date.fromisoformat(FIRST), date.fromisoformat(SECOND)
     )
     assert kit.store.meter(ACCOUNT, SERIAL) is not None
+
+
+def test_a_deleted_apartment_goes_on_confirmation_with_its_meters_and_readings(env, ddb):
+    kit = Kit()
+    apartment = _seeded(kit, billed=False)
+    card = _say(kit, _deleting(f"apartment|{apartment['id']}")).snapshot.card
+    assert card["lines"].count(texts.apartment_removed("עורף")) == 1
+    assert card["lines"].count(texts.meter_removed("water", SERIAL, 4)) == 1
+    assert kit.store.meter(ACCOUNT, SERIAL) is not None
+    kit.choose("confirm")
+    assert kit.store.apartments(ACCOUNT) == []
+    assert kit.store.meter(ACCOUNT, SERIAL) is None
+    assert kit.readings(SERIAL) == []
 
 
 def test_a_deleted_tariff_names_the_unbilled_stretch_on_its_card(env, ddb):

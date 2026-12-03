@@ -225,7 +225,8 @@ says to cancel it first.
   named with the end of the bill that covers its date. A refusal shows no confirmation and names
   the reason and what to do instead: two readings of a meter on one day, two live meters of one
   type in an apartment, two tariffs of one date, a repeated name in one property or account, a
-  billed meter deleted, merged into another or moved to another apartment, a bill's start or end
+  billed meter deleted (by name or with its apartment or property), merged into another or moved
+  to another apartment, a bill's start or end
   reading gone, and a bill line whose value would run back with no reset, named by the two
   readings where it falls.
 - **A reading's value or reset.** In a billed stretch, its start and end readings included, the
@@ -259,8 +260,11 @@ says to cancel it first.
 - **A meter's retirement.** A date retires the meter by hand; a blank brings a retired meter back.
 - **Merge.** Apartments merge by moving every meter of the one that goes, then deleting it.
   Properties merge by moving every apartment of the one that goes, then deleting it.
-- **Delete a property or apartment.** Refused while it holds apartments or meters, naming them;
-  an apartment with no meter has no bill. A bill has no delete: it is cancelled
+- **Delete a property or apartment.** An apartment goes with its meters and their readings, and
+  a property with its apartments. The card lists each apartment and each meter, a meter with the
+  number of readings that go with it, and a property left with no apartment by the last meter's
+  removal; an apartment that held no meter goes alone and its property stays. A billed meter
+  among them refuses the whole delete, naming its bill. A bill has no delete: it is cancelled
   ([Bill lifecycle](domain-rules.md#bill-lifecycle)).
 - **An apartment's hint.** A number of months, 1 to 24; it changes when the app suggests a bill,
   and no figure.

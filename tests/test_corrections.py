@@ -745,19 +745,68 @@ def test_a_merge_onto_a_live_meter_of_the_type_is_refused():
     assert planned.refusals == [texts.live_meter_exists("water", "קדמית")]
 
 
-def test_deleting_a_property_that_holds_apartments_is_refused_naming_them():
-    planned = _plan(_delete("property|p1"))
-    assert planned.refusals == [texts.property_holds_apartments("הגפן 7", ["עורף", "קדמית"])]
+def test_deleting_an_apartment_deletes_its_meters_and_their_readings():
+    before = _account()
+    planned = _plan(_delete("apartment|a1"), before=before)
+    assert planned.refusals == []
+    assert "a1" not in records(planned.after, "apartment")
+    assert "a1" not in planned.after.bills
+    assert planned.after.meters == []
+    assert planned.after.readings == {}
+    assert "p1" in records(planned.after, "property")
+    [deleted] = planned.changes
+    assert deleted.line == texts.apartment_removed("עורף")
+    assert texts.meter_removed("electricity", "E1", 1) in planned.warnings
+    assert texts.meter_removed("water", "W1", 4) in planned.warnings
 
 
-def test_deleting_an_apartment_that_holds_meters_is_refused_naming_them():
-    planned = _plan(_delete("apartment|a1"))
-    assert planned.refusals == [
-        texts.apartment_holds_meters(
-            "עורף",
-            [texts.meter_name("electricity", "E1"), texts.meter_name("water", "W1")],
-        )
-    ]
+def test_a_reading_deleted_by_name_is_not_counted_on_its_meters_line():
+    planned = _plan(_delete("apartment|a1"), _delete(f"reading|W1|{LAST}"))
+    assert planned.refusals == []
+    assert texts.meter_removed("water", "W1", 3) in planned.warnings
+
+
+def test_deleting_a_property_deletes_its_apartments_and_what_they_hold():
+    before = _account()
+    planned = _plan(_delete("property|p1"), before=before)
+    assert planned.refusals == []
+    assert [p["id"] for p in planned.after.properties] == ["p2"]
+    assert [a["id"] for a in planned.after.apartments] == ["a3"]
+    assert planned.after.meters == []
+    assert planned.after.readings == {}
+    for line in (
+        texts.property_removed("הגפן 7"),
+        texts.apartment_removed("עורף"),
+        texts.apartment_removed("קדמית"),
+        texts.meter_removed("water", "W1", 4),
+    ):
+        assert line in [c.line for c in planned.changes] + planned.warnings
+
+
+def test_deleting_an_apartment_whose_meter_replaced_another_deletes_both():
+    old = _meter("E0", "a1", "electricity", retired_at="2026-07-01")
+    before = _with_meter(old, [_reading("2026-05-01", "e0", 400)])
+    records(before, "meter")["E1"]["replaces"] = "E0"
+    planned = _plan(_delete("apartment|a1"), before=before)
+    assert planned.refusals == []
+    assert planned.after.meters == []
+    assert texts.replacement_undone("electricity", "E0") not in planned.warnings
+
+
+def test_deleting_an_apartment_with_a_bill_is_refused_naming_the_bill():
+    planned = _billed_plan(_delete("apartment|a1"))
+    assert _locked_water() in planned.refusals
+    assert planned.changes != [] and planned.figures == []
+
+
+def test_deleting_a_property_with_a_billed_apartment_is_refused_naming_the_bill():
+    planned = _billed_plan(_delete("property|p1"))
+    assert _locked_water() in planned.refusals
+
+
+def test_a_delegate_cannot_delete_an_apartment_with_what_it_holds():
+    planned = _plan(_delete("apartment|a1"), role=DELEGATE)
+    assert planned.refusals == [texts.owner_only()]
 
 
 def test_deleting_an_empty_apartment_keeps_its_property():

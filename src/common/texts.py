@@ -1183,20 +1183,6 @@ def live_meter_exists(meter_type, apartment) -> str:
     )
 
 
-def apartment_holds_meters(name, meters: list[str]) -> str:
-    return (
-        f"בדירה {name} יש עדיין {', '.join(meters)}, ולכן היא לא נמחקה. "
-        "אפשר להעביר את המונים לדירה אחרת או למחוק אותם, ואז למחוק אותה שוב."
-    )
-
-
-def property_holds_apartments(name, apartments: list[str]) -> str:
-    return (
-        f"בנכס {name} יש עדיין דירות: {', '.join(apartments)}, ולכן הוא לא נמחק. "
-        "אפשר להעביר את הדירות לנכס אחר או למחוק אותן, ואז למחוק אותו שוב."
-    )
-
-
 def one_serial_at_a_time() -> str:
     return (
         "ההודעה משנה מספר סידורי של מונה קיים יחד עם מספר של מונה אחר, ולכן התיקון לא נשמר. "
@@ -1326,8 +1312,15 @@ def merged_display_differs(meter_type, serial, position) -> str:
     )
 
 
-def meter_removed(meter_type, serial) -> str:
-    return f"{meter_name(meter_type, serial)} יימחק, כי לא נשארו לו קריאות."
+def meter_removed(meter_type, serial, swept=0) -> str:
+    """swept is how many readings go with the meter without a line of their own on the card; with
+    none, the meter goes because the change took its last reading."""
+    name = meter_name(meter_type, serial)
+    if swept == 0:
+        return f"{name} יימחק, כי לא נשארו לו קריאות."
+    if swept == 1:
+        return f"{name} יימחק, עם הקריאה שלו."
+    return f"{name} יימחק, עם {number(swept)} הקריאות שלו."
 
 
 def replacement_undone(meter_type, serial) -> str:
