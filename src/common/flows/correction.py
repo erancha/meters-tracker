@@ -91,7 +91,7 @@ def start(engine, user, operations: list[Operation]) -> list[Reply]:
     is none, or asks for a value missing or unfitting; nothing is written."""
     before = account.load(engine.store, user.account, user.role)
     try:
-        planned = corrections.plan(before, operations, engine.clock(), user.role)
+        planned = corrections.plan(before, operations, engine.clock(), user)
     except (UnknownTarget, UnknownField):
         return [Reply(texts.unknown_record([a["name"] for a in before.apartments]))]
     except InvalidValue as error:
@@ -200,7 +200,7 @@ def _confirm(engine, user, item) -> list[Reply]:
     before = account.load(engine.store, user.account, user.role)
     operations = [Operation(**operation) for operation in data["operations"]]
     try:
-        planned = corrections.plan(before, operations, engine.clock(), user.role)
+        planned = corrections.plan(before, operations, engine.clock(), user)
     except UnknownTarget:
         return drop(engine, user, item, [Reply(texts.correction_gone())])
     except InvalidValue as error:

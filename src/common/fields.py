@@ -78,7 +78,6 @@ class Field:
     label: str
     question: str
     how_to: str
-    owner_only: bool  # True when a delegate is refused setting the field
 
 
 @dataclass(frozen=True)
@@ -128,9 +127,6 @@ _SPEC = {
     ("photo", "kind"): ("photo_kind", False, "photo_kind"),
 }
 
-# Who works in an account is the owner's to decide.
-_OWNER_ONLY = {("delegate", "address")}
-
 FIELDS = {
     (record, name): Field(
         record,
@@ -140,7 +136,6 @@ FIELDS = {
         texts.FIELD_LABELS[concept],
         texts.FIELD_QUESTIONS[concept],
         texts.FIELD_HOW_TO[concept],
-        (record, name) in _OWNER_ONLY,
     )
     for (record, name), (kind, key, concept) in _SPEC.items()
 }

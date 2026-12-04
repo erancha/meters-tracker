@@ -1122,7 +1122,7 @@ def _ops(run: Run, answer: str) -> list[Operation]:
 
 
 def _planned(run: Run, before: Account, operations):
-    return corrections.plan(before, operations, run.kit.today, OWNER)
+    return corrections.plan(before, operations, run.kit.today, run.user)
 
 
 def _expected_after(run: Run, before: Account, planned) -> Account:

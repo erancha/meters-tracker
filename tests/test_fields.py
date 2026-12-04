@@ -259,10 +259,6 @@ def test_an_address_that_cannot_be_one_is_invalid(raw):
         parse(FIELDS[("delegate", "address")], raw, TODAY)
 
 
-def test_only_the_delegate_address_is_owner_only():
-    assert [key for key, f in FIELDS.items() if f.owner_only] == [("delegate", "address")]
-
-
 def test_a_delegate_target_has_one_part():
     assert parse_target("delegate|a@x.com").parts == ("a@x.com",)
     with pytest.raises(UnknownTarget):

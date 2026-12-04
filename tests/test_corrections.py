@@ -7,7 +7,7 @@ from datetime import date
 import pytest
 
 from common import billing, texts
-from common.access import DELEGATE, OWNER
+from common.access import DELEGATE, OWNER, User
 from common.account import Account, diff, records
 from common.billing import key_day
 from common.corrections import bill_figures, plan
@@ -24,6 +24,8 @@ LAST = "2026-08-15#s4"
 
 
 HELPER, OTHER, FRESH = "helper@x.com", "other@x.com", "fresh@x.com"
+OWNER_USER = User(email="owner@x.com", account="owner@x.com", role=OWNER)
+HELPER_USER = User(email=HELPER, account="owner@x.com", role=DELEGATE)
 
 
 def _delegate(address):
@@ -97,8 +99,8 @@ def _delete(target) -> Operation:
     return Operation(action="delete", target=target, field=None, value=None)
 
 
-def _plan(*operations, before=None, role=OWNER):
-    return plan(_account() if before is None else before, list(operations), TODAY, role)
+def _plan(*operations, before=None, user=OWNER_USER):
+    return plan(_account() if before is None else before, list(operations), TODAY, user)
 
 
 def test_a_value_change_is_made_on_the_copy_and_reported():
@@ -805,7 +807,7 @@ def test_deleting_a_property_with_a_billed_apartment_is_refused_naming_the_bill(
 
 
 def test_a_delegate_cannot_delete_an_apartment_with_what_it_holds():
-    planned = _plan(_delete("apartment|a1"), role=DELEGATE)
+    planned = _plan(_delete("apartment|a1"), user=HELPER_USER)
     assert planned.refusals == [texts.owner_only()]
 
 
@@ -961,24 +963,44 @@ def test_a_merge_of_a_meter_the_message_moves_in_is_judged_where_it_lands():
 @pytest.mark.parametrize("target", ["apartment|a3", "property|p2"])
 def test_a_delegate_is_refused_deleting_an_apartment_or_a_property(target):
     before = _account()
-    planned = _plan(_delete(target), before=before, role=DELEGATE)
+    planned = _plan(_delete(target), before=before, user=HELPER_USER)
     assert planned.refusals == [texts.owner_only()]
     assert planned.changes == []
 
 
 def test_a_refused_delete_refuses_the_whole_message_of_a_delegate():
     planned = _plan(
-        _set(f"reading|W1|{LATE}", "value", "1050"), _delete("apartment|a3"), role=DELEGATE
+        _set(f"reading|W1|{LATE}", "value", "1050"), _delete("apartment|a3"), user=HELPER_USER
     )
     assert planned.refusals == [texts.owner_only()]
 
 
-def test_a_delegate_still_corrects_a_reading_and_deletes_a_tariff():
-    planned = _plan(
-        _set(f"reading|W1|{LATE}", "value", "1050"), _delete("tariff|2026-01-01"), role=DELEGATE
-    )
-    assert planned.refusals == []
-    assert len(planned.changes) == 2
+@pytest.mark.parametrize(
+    "operation",
+    [_set(f"reading|W1|{LATE}", "value", "1050"), _delete("tariff|2026-01-01")],
+)
+def test_a_delegate_is_refused_another_persons_reading_and_a_tariff(operation):
+    assert _plan(operation, user=HELPER_USER).refusals == [texts.owner_only()]
+
+
+def _helper_reading(day) -> tuple[Account, str]:
+    """The account with a reading of W1 the helper saved on day, and its target."""
+    before = _account()
+    seq = f"{day}T09:00:00_h1"
+    before.readings["W1"].append({**_reading(day, seq, 1200), "recorded_by": HELPER})
+    return before, f"reading|W1|{day}#{seq}"
+
+
+def test_a_delegate_corrects_and_deletes_their_own_reading_of_today():
+    before, target = _helper_reading(TODAY.isoformat())
+    assert _plan(_set(target, "value", "1210"), before=before, user=HELPER_USER).refusals == []
+    assert _plan(_delete(target), before=before, user=HELPER_USER).refusals == []
+
+
+def test_a_delegate_is_refused_their_own_reading_of_an_earlier_day():
+    before, target = _helper_reading("2026-10-28")
+    planned = _plan(_set(target, "value", "1210"), before=before, user=HELPER_USER)
+    assert planned.refusals == [texts.owner_only()]
 
 
 def _address(old, new) -> Operation:
@@ -999,7 +1021,7 @@ def test_a_corrected_address_moves_the_delegate_and_names_who_gains_and_loses():
 
 
 def test_a_delegate_is_refused_correcting_a_delegate_address():
-    planned = _plan(_address(HELPER, FRESH), role=DELEGATE)
+    planned = _plan(_address(HELPER, FRESH), user=HELPER_USER)
     assert planned.refusals == [texts.owner_only()]
 
 
@@ -1052,11 +1074,11 @@ def test_the_access_delete_and_put_count_towards_the_row_limit():
 
 
 def test_a_delegate_asking_to_remove_a_delegate_is_told_the_owner_can():
-    assert _plan(_delete(f"delegate|{OTHER}"), role=DELEGATE).refusals == [texts.owner_only()]
+    assert _plan(_delete(f"delegate|{OTHER}"), user=HELPER_USER).refusals == [texts.owner_only()]
 
 
 def test_a_delegate_is_refused_deleting_a_meter_with_more_than_one_reading():
-    planned = _plan(_delete("meter|W1"), role=DELEGATE)
+    planned = _plan(_delete("meter|W1"), user=HELPER_USER)
     assert planned.refusals == [texts.owner_only()]
 
 
@@ -1065,12 +1087,15 @@ def test_a_delegate_is_refused_deleting_each_reading_of_a_meter_in_one_message()
     ids = [f"reading|E1|{r['date']}#{r['seq']}" for r in before.readings["E1"]]
     before.readings["E1"].append(_reading("2026-08-01", "e2", 600))
     ids.append("reading|E1|2026-08-01#e2")
-    planned = _plan(*[_delete(i) for i in ids], before=before, role=DELEGATE)
+    planned = _plan(*[_delete(i) for i in ids], before=before, user=HELPER_USER)
     assert planned.refusals == [texts.owner_only()]
 
 
-def test_a_delegate_still_undoes_a_link_with_its_single_reading():
-    planned = _plan(_delete("reading|N|2026-08-20#n1"), before=_linked_alone(), role=DELEGATE)
+def test_a_delegate_still_undoes_a_link_they_made_today():
+    before = _linked_alone()
+    seq = f"{TODAY}T09:00:00_n1"
+    before.readings["N"] = [{**_reading(TODAY.isoformat(), seq, 7), "recorded_by": HELPER}]
+    planned = _plan(_delete(f"reading|N|{TODAY}#{seq}"), before=before, user=HELPER_USER)
     assert planned.refusals == []
     assert "a4" not in records(planned.after, "apartment")
 
@@ -1083,13 +1108,15 @@ def test_a_delegate_is_refused_when_a_place_holds_two_single_reading_meters():
         _delete("reading|N|2026-08-20#n1"),
         _delete("reading|M|2026-08-21#m1"),
         before=before,
-        role=DELEGATE,
+        user=HELPER_USER,
     )
     assert planned.refusals == [texts.owner_only()]
 
 
-def test_a_delegate_renaming_a_meter_removes_nothing():
-    assert _plan(_set("meter|W1", "serial", "W9"), role=DELEGATE).refusals == []
+def test_a_delegate_renaming_a_meter_is_refused():
+    assert _plan(_set("meter|W1", "serial", "W9"), user=HELPER_USER).refusals == [
+        texts.owner_only()
+    ]
 
 
 def test_the_owner_deletes_a_meter_with_its_readings():
@@ -1199,7 +1226,7 @@ def _billed() -> Account:
 
 
 def _billed_plan(*operations):
-    return plan(_billed(), list(operations), TODAY, OWNER)
+    return plan(_billed(), list(operations), TODAY, OWNER_USER)
 
 
 def test_hint_months_correction():
@@ -1247,7 +1274,7 @@ def test_a_never_billed_meter_moves_freely():
     before = _billed()
     before.meters.append({**before.meters[0], "serial": "W2", "billed_to": None})
     before.readings["W2"] = [{**before.readings["W1"][0], "seq": "w2"}]
-    planned = plan(before, [_set("meter|W2", "apartment", "a2")], TODAY, OWNER)
+    planned = plan(before, [_set("meter|W2", "apartment", "a2")], TODAY, OWNER_USER)
     assert planned.refusals == []
     assert records(planned.after, "meter")["W2"]["apartment_id"] == "a2"
 
@@ -1264,7 +1291,7 @@ def test_redate_into_billed_time_marks_late():
     [stretch] = planned.figures
     assert (stretch.serial, stretch.billed, stretch.after) == ("W1", False, None)
     back = plan(
-        planned.after, [_set("reading|W1|2026-06-10#s4", "date", "2026-08-16")], TODAY, OWNER
+        planned.after, [_set("reading|W1|2026-06-10#s4", "date", "2026-08-16")], TODAY, OWNER_USER
     )
     assert "late" not in records(back.after, "reading")["W1|2026-08-16#s4"]
 
@@ -1312,7 +1339,7 @@ def test_rebill_keeps_the_stored_prepaid():
 def test_a_type_change_takes_the_new_types_amount():
     before = _billed()
     records(before, "meter")["W1"]["retired_at"] = "2026-08-15"
-    planned = plan(before, [_set("meter|E1", "type", "water")], TODAY, OWNER)
+    planned = plan(before, [_set("meter|E1", "type", "water")], TODAY, OWNER_USER)
     assert planned.refusals == []
     electric = planned.after.bills["a1"][0]["meters"][1]
     assert (electric["type"], electric["prepaid"]) == ("water", 300)
@@ -1345,7 +1372,7 @@ def test_a_billed_meter_cannot_merge_into_another():
     before = _billed()
     before.meters.append({**before.meters[0], "serial": "W2", "billed_to": None})
     before.readings["W2"] = [{**before.readings["W1"][-1], "date": "2026-08-20", "seq": "w2"}]
-    planned = plan(before, [_set("meter|W1", "serial", "W2")], TODAY, OWNER)
+    planned = plan(before, [_set("meter|W1", "serial", "W2")], TODAY, OWNER_USER)
     assert planned.refusals == [_locked_water()]
 
 
@@ -1375,7 +1402,9 @@ def _reset_locked() -> str:
 
 def test_a_reset_redated_within_its_bill_stays_counted():
     before = _billed_reset()
-    planned = plan(before, [_set("reading|W1|2026-05-20#s2", "date", "2026-05-25")], TODAY, OWNER)
+    planned = plan(
+        before, [_set("reading|W1|2026-05-20#s2", "date", "2026-05-25")], TODAY, OWNER_USER
+    )
     assert planned.refusals == []
     moved = records(planned.after, "reading")["W1|2026-05-25#s2"]
     assert "late" not in moved and moved["resets"] is True
@@ -1392,7 +1421,7 @@ def test_a_reset_redated_within_its_bill_stays_counted():
     ],
 )
 def test_a_reset_a_bill_counts_cannot_leave_it(operation):
-    planned = plan(_billed_reset(), [operation], TODAY, OWNER)
+    planned = plan(_billed_reset(), [operation], TODAY, OWNER_USER)
     assert planned.refusals == [_reset_locked()]
 
 
@@ -1405,7 +1434,7 @@ def test_a_reset_a_bill_counts_cannot_leave_it(operation):
 )
 def test_a_counted_reading_without_a_reset_may_leave_its_bill(operation, moved_id):
     before = _billed()
-    planned = plan(before, [operation], TODAY, OWNER)
+    planned = plan(before, [operation], TODAY, OWNER_USER)
     assert planned.refusals == []
     assert records(planned.after, "reading")[moved_id]["late"] is True
     [bill] = planned.after.bills["a1"]
@@ -1415,7 +1444,7 @@ def test_a_counted_reading_without_a_reset_may_leave_its_bill(operation, moved_i
 def test_deleting_a_late_reset_changes_no_bill():
     before = _billed()
     before.readings["W1"][1].update(late=True, resets=True)
-    planned = plan(before, [_delete("reading|W1|2026-05-20#s2")], TODAY, OWNER)
+    planned = plan(before, [_delete("reading|W1|2026-05-20#s2")], TODAY, OWNER_USER)
     assert planned.refusals == []
     assert planned.after.readings["W1"][1]["resets"] is False
     assert planned.after.bills == before.bills
@@ -1444,7 +1473,9 @@ def test_a_figure_change_names_the_stretch_before_and_after_on_lines_of_their_ow
     them in order."""
     before = _account()
     before.readings["E1"] = [_reading("2026-06-01", "e0", 700), *before.readings["E1"]]
-    planned = plan(before, [_set("reading|E1|2026-07-01#e1", "date", "2026-05-01")], TODAY, OWNER)
+    planned = plan(
+        before, [_set("reading|E1|2026-07-01#e1", "date", "2026-05-01")], TODAY, OWNER_USER
+    )
     [figure] = planned.figures
     meter = texts.meter_name("electricity", "E1")
     assert figure.line.split("\n") == [

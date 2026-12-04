@@ -181,6 +181,8 @@ leaves the address bar once shown, so a reload lands on the landing page.
 - Removing a delegate shows a card titled `הסרת מורשה` saying the address loses access; "אישור"
   deletes its row, and the reply says its next sign-in opens an empty account of its own.
 - A delegate who asks to add, list or remove a delegate is told that only the owner can.
+- A delegate may correct or delete only a reading they saved today. Any other correction,
+  cancelling or updating a bill, and marking an apartment empty get the same owner-only reply.
 
 ## Admin
 

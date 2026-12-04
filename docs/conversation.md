@@ -286,9 +286,10 @@ says to cancel it first.
   it, and that the new address loses a waiting card it holds. An address that holds data or
   delegates for another owner is refused, on the card and again on confirmation, in one neutral
   text. Confirming clears the waiting items of both addresses in the same transaction.
-- **A delegate's corrections.** A delegate cannot change a delegate's address or delete an
-  apartment or property, and is refused any change whose result removes a property, apartment or
-  meter that held more than one reading.
+- **A delegate's corrections.** A delegate may change or delete only a reading it saved today,
+  the one record that carries who added it and when; a message touching any other record gets
+  the owner-only reply, with no card. Deleting such a reading takes along the place a link made
+  for it, so a delegate undoes a link made today.
 - **Failed photos.** A saved reading whose value or serial changes adds its photo and the model's
   name to its failed photos, once.
 - **Day panel.** The acting person's photos have their reading tags brought in step with the

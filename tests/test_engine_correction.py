@@ -1397,9 +1397,12 @@ def test_a_delegate_correction_leaves_the_access_rows(env, ddb):
     kit = Kit()
     _seeded(kit)
     _with_delegate(kit)
-    card = _say_as_delegate(kit, edit("value", "943", _target(LATEST))).snapshot.card
+    today = kit.today.isoformat()
+    own = {**reading(today, 960), "recorded_by": ASSISTANT.email}
+    kit.store.put_reading(ACCOUNT, SERIAL, own)
+    card = _say_as_delegate(kit, edit("value", "963", _target(today))).snapshot.card
     kit.engine.turn(ASSISTANT, choice(card, "confirm"))
-    assert kit.readings(SERIAL)[-1]["value"] == 943
+    assert kit.readings(SERIAL)[-1]["value"] == 963
     assert _access(kit, OLD)["account"] == ACCOUNT
 
 

@@ -147,6 +147,10 @@ FOLLOWED_INTENTS = ("bill", "cancel_bill", "update_bill", "list_readings", "read
 # The requests that only read the account, so a card awaiting its answer does not stand in
 # their way.
 LISTING_INTENTS = ("list_readings", "list_delegates", "readings_per_day")
+# The requests that change what someone else added: a bill or an apartment's vacancy, which a
+# delegate leaves to the owner.
+OWNER_ONLY_INTENTS = ("cancel_bill", "update_bill", "vacant")
+
 # What the admin's text may do on its waiting place question: answer it or refuse it. A new count
 # is a request of its own, which replaces the question when it asks one.
 ADMIN_PLACE_ANSWERS = ("choose_option", "edit", "reject")
@@ -724,6 +728,8 @@ class Engine:
     def request(self, user, intent) -> list[Reply]:
         if user.admin and intent.intent != "readings_per_day":
             return [Reply(texts.admin_only())]
+        if user.role != OWNER and intent.intent in OWNER_ONLY_INTENTS:
+            return [Reply(texts.owner_only())]
         if intent.intent == "bill":
             return bill.request(self, user, intent)
         if intent.intent == "cancel_bill":

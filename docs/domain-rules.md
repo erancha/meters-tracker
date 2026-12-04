@@ -41,8 +41,11 @@ through, and the month-end reminder in [Workers](workers.md).
   suggestion, the greeting and the reminder. It is a suggestion only: a bill may cover any stretch.
 - A **tariff** is a pair of VAT-inclusive prices, per kWh and per cubic meter, in force from its
   effective date.
-- A **delegate** is a Google address the owner lets work in the account: everything an owner
-  does except managing delegates ([ADR 0002](adr/0002-google-sign-in-and-delegation.md)).
+- A **delegate** is a Google address the owner lets work in the account
+  ([ADR 0002](adr/0002-google-sign-in-and-delegation.md)): it adds what an owner adds and sees
+  what the owner sees, but changes only the readings it saved today
+  ([ADR 0014](adr/0014-a-delegate-changes-only-its-readings-of-today.md)); managing delegates,
+  a bill's cancel or update and an apartment's vacancy are the owner's.
 
 ## Values
 
@@ -147,18 +150,18 @@ before every other one names the next reading and says there is no reading befor
   tariffs; the card stays above it with every line.
 - **Cancelling.** A typed request (`cancel_bill`) shows a card naming the apartment's latest bill:
   its dates, the day it was made, its total, and, when its report was sent, that an email will
-  say it is void. Anyone who may bill,
-  the owner or a delegate, may cancel. Only a bill that is the latest for each of its meters can
-  be cancelled. Confirming deletes it and moves each meter's `billed_to` back to the bill's start,
+  say it is void. Only the owner may cancel, and only a bill that is the latest for each of its
+  meters. Confirming deletes it and moves each meter's `billed_to` back to the bill's start,
   or to none for a meter it billed first, conditioned on `billed_to` still being the bill's end.
   When the bill's report was sent, an email under the same subject says that bill is void; a
   failed send is said in the chat. A request for tariffs that only the cancelled bill needed is
   dropped.
-- **Updating.** A typed request (`update_bill`) names an apartment and optionally meter types,
-  all when none is named. For each type it takes the apartment's latest bill holding a line of
-  that type, live or retired meter alike. Only those lines change: each takes the price in force
-  on its end reading's date, so a corrected price of that tariff reaches it and a tariff that
-  starts after the bill's end does not, and the apartment's current prepaid amount for its type.
+- **Updating.** A typed request (`update_bill`), the owner's only, names an apartment and
+  optionally meter types, all when none is named. For each type it takes the apartment's latest
+  bill holding a line of that type, live or retired meter alike. Only those lines change: each
+  takes the price in force on its end reading's date, so a corrected price of that tariff
+  reaches it and a tariff that starts after the bill's end does not, and the apartment's current
+  prepaid amount for its type.
   Units and stretches stay. The card lists each changed price, allowance and amount to pay;
   confirming saves the bills and sends each one's corrected report, naming the earlier report
   to ignore. With nothing to change, a reply says so and nothing is sent.
@@ -166,9 +169,9 @@ before every other one names the next reading and says there is no reading befor
   corrected but not be deleted, re-dated or moved to another meter, and its meters may not move
   to another apartment; each refusal names the bill and says to cancel it first
   ([Corrections](conversation.md#corrections-of-saved-records)).
-- **Vacant.** Typing that the apartment is empty (`vacant`) marks it vacant: no reading card
-  suggests a bill for it, and the greeting and the reminder leave it out, until its next saved
-  reading.
+- **Vacant.** The owner typing that the apartment is empty (`vacant`) marks it vacant: no
+  reading card suggests a bill for it, and the greeting and the reminder leave it out, until its
+  next saved reading.
 - **Hint.** A new apartment's link asks every how many months the owner usually bills it, with
   buttons for one to three months and `default_hint_months` marked; a typed number answers too.
   An apartment's hint is corrected like any saved field.

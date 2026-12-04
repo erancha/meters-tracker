@@ -2,12 +2,12 @@
 account, and the plan says what that copy changes before anything is written.
 
 Core pieces:
-- plan: takes the loaded account, the operations and the acting user's role, and returns a Plan:
+- plan: takes the loaded account, the operations and the acting user, and returns a Plan:
   the changed copy, each field's old and new value, the figures that differ, and what is refused
   or warned about. An operation that cannot be applied raises UnknownTarget, UnknownField or
   InvalidValue. Deletes apply after plain sets, so a merge's moves empty what it deletes, and
   operations on a record's key apply last, so an id in one message names the record as the model
-  read it
+  read it; a delegate's operation passes only on a reading the delegate saved today
 - REWRITES: per (record, field), what setting a field does when it reaches past its own attribute:
   a meter's serial, type, apartment or display, a reading's date or meter, a tariff's date
 - DELETES: per record kind, what deleting a record does: an apartment goes with its meters and
@@ -41,7 +41,7 @@ from datetime import date
 from itertools import pairwise
 
 from common import account, billing, texts
-from common.access import OWNER
+from common.access import OWNER, User
 from common.account import Account
 from common.dates import parse_iso
 from common.fields import (
@@ -638,10 +638,6 @@ def _applied(
     return Change(label, field.label, worded_old, _worded(state, field, value))
 
 
-# The record kinds only the owner deletes, the widest deletes in the app. A delegate is not told of
-# a step that is the owner's to take.
-_OWNER_ONLY_DELETES = ("apartment", "property", "delegate")
-
 # The order deletes run in, so a record is emptied before what holds it is deleted.
 _DELETE_ORDER = ("reading", "meter", "tariff", "apartment", "property")
 
@@ -1189,56 +1185,36 @@ def access_refusals(store, before: Account, after: Account) -> list[str]:
     return [refusal for refusal in found if refusal is not None]
 
 
-def _needs_owner(operation: Operation) -> bool:
-    kind = operation.target.partition("|")[0]
-    if operation.action == "delete":
-        return kind in _OWNER_ONLY_DELETES
-    field = FIELDS.get((kind, operation.field))
-    return field is not None and field.owner_only
+def _refuse_for_delegate(before: Account, operations: list[Operation], today: date, user: User):
+    """A delegate changes only readings they saved today, the one record that carries who added it
+    and when; any other target is the owner's. Judged on the targets, not the result, so deleting
+    their reading of today takes along the place its link made, undoing that link."""
+    if user.role == OWNER:
+        return
+    for operation in operations:
+        if parse_target(operation.target).record != "reading":
+            raise _Refused(texts.owner_only())
+        _, reading = _located(before, operation)
+        if not _saved_today_by(reading, user.email, today):
+            raise _Refused(texts.owner_only())
 
 
-def _refuse_for_role(operations: list[Operation], role: str):
-    if role != OWNER and any(_needs_owner(o) for o in operations):
-        raise _Refused(texts.owner_only())
+def _saved_today_by(reading: dict, email: str, today: date) -> bool:
+    return reading["recorded_by"] == email and reading["seq"].startswith(today.isoformat())
 
 
-def _removes_history(before: Account, after: Account) -> bool:
-    """True when after lacks a property, an apartment or a meter that held more than one reading.
-    A renamed or merged meter stays known by its former serial. One reading is a link its maker
-    undoes, and the place made for it goes with it, by the rule of a meter's last reading."""
-    known = {s for m in after.meters for s in (m["serial"], *m["former_serials"])}
-    apartments_left = account.records(after, "apartment")
-    properties_left = account.records(after, "property")
-    held = {a["id"]: len(account.apartment_readings(before, a["id"])) for a in before.apartments}
-    counts = [len(before.readings[m["serial"]]) for m in before.meters if m["serial"] not in known]
-    counts.extend(count for a, count in held.items() if a not in apartments_left)
-    counts.extend(
-        sum(held[a["id"]] for a in before.apartments if a["property_id"] == p["id"])
-        for p in before.properties
-        if p["id"] not in properties_left
-    )
-    return any(count > 1 for count in counts)
-
-
-def _refuse_removal_for_role(before: Account, after: Account, role: str):
-    """Judged on the result, so no wider delete or cascade gets past a delegate."""
-    if role != OWNER and _removes_history(before, after):
-        raise _Refused(texts.owner_only())
-
-
-def plan(before: Account, operations: list[Operation], today: date, role: str) -> Plan:
-    """Applies the operations to a copy of before, by _in_application_order, for a user of the
-    role, then rebills the copy. Raises UnknownTarget, UnknownField or InvalidValue for an
-    operation that cannot be applied; before is never changed. A change over one transaction's
-    rows is a refusal naming its size."""
+def plan(before: Account, operations: list[Operation], today: date, user: User) -> Plan:
+    """Applies the operations to a copy of before, by _in_application_order, for user, then
+    rebills the copy. Raises UnknownTarget, UnknownField or InvalidValue for an operation that
+    cannot be applied; before is never changed. A change over one transaction's rows is a refusal
+    naming its size."""
     after = before.copy()
     ordered = _in_application_order(operations)
     swept = _swept_readings(before, ordered)
     try:
-        _refuse_for_role(ordered, role)
+        _refuse_for_delegate(before, ordered, today, user)
         _refuse_crossing_serials(before, ordered)
         applied = [_applied(before, after, operation, today, swept) for operation in ordered]
-        _refuse_removal_for_role(before, after, role)
     except _Refused as refused:
         return Plan(after, [], [], [str(refused)], [])
     changes = [change for change in applied if change is not None]
