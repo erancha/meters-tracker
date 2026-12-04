@@ -15,6 +15,7 @@ rendered from stored data.
 """
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import date, timedelta
 
 from common import account, texts
@@ -23,6 +24,7 @@ from common.account import Account
 from common.dates import add_months, parse_iso
 from common.fields import MAX_MONTHS, MIN_MONTHS
 from common.flows import Reply, place_question
+from common.model import IntentResult
 
 
 def counts(
@@ -196,7 +198,17 @@ def _admin_request(engine, user, intent) -> list[Reply]:
     return [Reply(admin_reply(sections, start, end))]
 
 
-def opening(engine, user) -> tuple[str, str] | None:
+@dataclass(frozen=True)
+class Opening:
+    """A new day's first exchange: the question as the user's message, the request it stands
+    for, kept on that message so a follow-up narrows it, and the reply."""
+
+    question: str
+    asked: IntentResult
+    reply: str
+
+
+def opening(engine, user) -> Opening | None:
     """The question for the count of the last opening_count_days days, today included, and its
     reply over the whole account, or every account for the admin: a header naming the days and the
     total, then the day lines, with no line when there are none; None when no account holds
@@ -215,4 +227,8 @@ def opening(engine, user) -> tuple[str, str] | None:
         if not state.apartments:
             return None
         total, lines = _day_lines(counts(state, state.apartments, start, end, None))
-    return texts.opening_question(days), "\n".join([texts.opening_header(days, total), *lines])
+    asked = IntentResult(
+        intent="readings_per_day", start_date=start.isoformat(), end_date=end.isoformat()
+    )
+    reply = "\n".join([texts.opening_header(days, total), *lines])
+    return Opening(texts.opening_question(days), asked, reply)

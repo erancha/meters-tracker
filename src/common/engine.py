@@ -567,6 +567,12 @@ class Engine:
         limit = self.config["correction_recent_readings"]
         return lambda query: account.lookup(state, query, limit)
 
+    def _keep_classified(self, user, message, intent: IntentResult):
+        """Keeps on a typed request's message what it was classified as, for the next message's
+        context."""
+        classified = intent.model_dump(exclude_none=True, exclude={"operations"})
+        self.store.set_message_classified(user.email, message["at"], classified)
+
     def _previous_request(self, user, message) -> str | None:
         """The context line of the user's typed message just before message, the same day, when
         it was a request whose classification its row keeps; None otherwise."""
@@ -600,8 +606,7 @@ class Engine:
             previous = self._previous_request(user, message)
             intent = self._classify(action, records, find, previous=previous)
             if intent.intent in FOLLOWED_INTENTS:
-                classified = intent.model_dump(exclude_none=True, exclude={"operations"})
-                self.store.set_message_classified(user.email, message["at"], classified)
+                self._keep_classified(user, message, intent)
             return self._dispatch(user, intent, lambda i: self.request(user, i), listed)
         item = standby[0]
         flow = self.flow(item)
@@ -630,8 +635,7 @@ class Engine:
         if intent.intent != "readings_per_day":
             return [Reply(texts.admin_only())]
         if item is None:
-            classified = intent.model_dump(exclude_none=True, exclude={"operations"})
-            self.store.set_message_classified(user.email, message["at"], classified)
+            self._keep_classified(user, message, intent)
         return self.request(user, intent)
 
     def _classify(self, action: Action, records: str, find, item=None, previous=None):
@@ -787,9 +791,10 @@ class Engine:
     def load(self, user, day=None) -> tuple[list[dict], Snapshot]:
         """The messages of day, today when None, with the snapshot, its card rebuilt first. An
         address with no message at all gets the welcome. The first load of today, the first
-        visit's included, then adds a question for the readings count of the last days with its
-        reply and, except for the admin, the greeting when a meter has gone unbilled past its
-        apartment's hint and the failed reports sent again."""
+        visit's included, then adds a question for the readings count of the last days, kept as a
+        request a follow-up can narrow, with its reply and, except for the admin, the greeting
+        when a meter has gone unbilled past its apartment's hint and the failed reports sent
+        again."""
         today = self.clock().isoformat()
         day = today if day is None else day
         self._renew_shown(user)
@@ -800,9 +805,10 @@ class Engine:
         if opens_today:
             opening = readings_per_day.opening(self, user)
             if opening is not None:
-                question, reply = opening
-                messages.append(self._append(user, "user", question))
-                messages.append(self._append(user, "assistant", reply))
+                question = self._append(user, "user", opening.question)
+                self._keep_classified(user, question, opening.asked)
+                messages.append(question)
+                messages.append(self._append(user, "assistant", opening.reply))
             if not user.admin:
                 messages.extend(self._reminders(user))
         return messages, self.snapshot(user)

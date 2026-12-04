@@ -129,3 +129,16 @@ def test_the_admin_opens_with_every_account_and_nothing_else(env, ddb):
         day_lines = texts.per_day_lines(date(2026, 10, 25), 1, [(address, 1)])
         lines.extend(["", texts.per_day_account_header(address, 1), *day_lines])
     assert _texts_of_new_day(admin) == [texts.opening_question(7), "\n".join(lines)]
+
+
+def test_a_follow_up_to_the_opening_is_classified_with_its_question(env, ddb):
+    kit = Kit()
+    _seeded(kit)
+    _texts_of_new_day(kit)
+    kit.model.queue(IntentResult(intent="unknown"))
+    kit.say("ובחודשיים האחרונים?")
+    _, context = kit.model.classified[-1]
+    asked = IntentResult(
+        intent="readings_per_day", start_date=START.isoformat(), end_date=NEW_DAY.isoformat()
+    )
+    assert texts.previous_request(texts.opening_question(7), asked) in context

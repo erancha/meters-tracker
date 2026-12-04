@@ -181,7 +181,8 @@ before every other one names the next reading and says there is no reading befor
   first included after its welcome, opens with a user message asking for the readings count of
   the last `opening_count_days` days, today included ([Readings per day](#readings-per-day)),
   and its reply, for an account that holds apartments: a header naming the number of days and
-  the total, then the day lines, with no line saying a period is empty. The admin's reply
+  the total, then the day lines, with no line saying a period is empty. The question is kept as
+  a typed request is, so a follow-up such as "ובחודשיים האחרונים?" narrows it. The admin's reply
   covers every account, and the admin gets no greeting or report of its own.
 - **Greeting.** The first `GET /chat` of a day that has no message yet adds a greeting naming
   every live meter of a non-vacant apartment whose billing start lies the apartment's hint or
