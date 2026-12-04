@@ -16,6 +16,11 @@ says what the assistant can do or asks a question, and never only that it did no
 standby item (a request for tariffs) waits without blocking the queue: text with nothing awaiting
 is classified with its card as context, and only the answers it takes go to it.
 
+The admin manages no meters: a new photo is refused unstored and a failed one is not read again,
+its text is classified, and only a readings count, or an answer to the place question that count
+asked, is answered; anything else gets the admin reply. Only its place questions are ever shown to
+it or answered, and its welcome is that reply.
+
 A question comes first in the queue, whatever its seq, then a place question (which apartment a
 request means), then a correction, so the card of a change to saved records never waits behind an
 older card, and the answer to a question never reaches a card behind it. At most one of each
@@ -142,6 +147,9 @@ FOLLOWED_INTENTS = ("bill", "cancel_bill", "update_bill", "list_readings", "read
 # The requests that only read the account, so a card awaiting its answer does not stand in
 # their way.
 LISTING_INTENTS = ("list_readings", "list_delegates", "readings_per_day")
+# What the admin's text may do on its waiting place question: answer it or refuse it. A new count
+# is a request of its own, which replaces the question when it asks one.
+ADMIN_PLACE_ANSWERS = ("choose_option", "edit", "reject")
 # How many of the day's latest messages are read to find the user's message before this one; the
 # app's replies sit between them, so this reaches past a turn's several replies.
 PREVIOUS_LOOKBACK = 20
@@ -239,6 +247,9 @@ class Engine:
             return self._result(user, before, self._retry(user, action.retry))
         if action.choice is not None:
             return self._result(user, before, self._choose(user, action))
+        if action.image is not None and user.admin:
+            self._append(user, "user", action.note)
+            return self._result(user, before, [Reply(texts.admin_only())])
         if action.image is not None:
             seq = self.stamp()
             image_key = self.files.put_image(user.account, seq, action.image, action.media_type)
@@ -410,6 +421,8 @@ class Engine:
             return self._handle(
                 user, message, lambda: self._text(user, Action(text=message["text"]), message)
             )
+        if user.admin:
+            return self._handle(user, message, lambda: [Reply(texts.admin_only())])
         return self._handle(user, message, lambda: self._photo_again(user, message))
 
     def _photo_again(self, user, message, reopen=None) -> list[Reply]:
@@ -565,6 +578,8 @@ class Engine:
         return texts.previous_request(previous["text"], IntentResult(**previous["classified"]))
 
     def _text(self, user, action: Action, message) -> list[Reply]:
+        if user.admin:
+            return self._admin_text(user, action, message)
         records, listed, find = self.records(user)
         awaiting = self._awaiting(user)
         if awaiting:
@@ -597,6 +612,23 @@ class Engine:
         return self._dispatch(
             user, self._classify(action, records, find, item), answer, listed, item
         )
+
+    def _admin_text(self, user, action: Action, message) -> list[Reply]:
+        """The admin's text: an answer to its waiting place question, or a readings count; any
+        other message gets the admin reply."""
+        records, _, find = self.records(user)
+        awaiting = self._awaiting(user)
+        item = awaiting[0] if awaiting else None
+        previous = None if item is not None else self._previous_request(user, message)
+        intent = self._classify(action, records, find, item, previous)
+        if item is not None and intent.intent in ADMIN_PLACE_ANSWERS:
+            return self._answer(user, item, replace(action, intent=intent))
+        if intent.intent != "readings_per_day":
+            return [Reply(texts.admin_only())]
+        if item is None:
+            classified = intent.model_dump(exclude_none=True, exclude={"operations"})
+            self.store.set_message_classified(user.email, message["at"], classified)
+        return self.request(user, intent)
 
     def _classify(self, action: Action, records: str, find, item=None, previous=None):
         """What the model makes of typed text, given the waiting cards and photos, the lookup of
@@ -677,7 +709,7 @@ class Engine:
         claimed by advancing its version, so of two requests carrying one card exactly one
         proceeds. Raises AlreadyHandled when the item no longer shows that card or the card has
         no such option."""
-        item = {i["seq"]: i for i in self.store.pending(user.email)}.get(choice.pending)
+        item = {i["seq"]: i for i in self._pending(user)}.get(choice.pending)
         if item is None or item["status"] != AWAITING or item["version"] != choice.version:
             raise AlreadyHandled(f"pending item {choice.pending} no longer shows that card")
         options = self.flow(item).card(item)["options"]
@@ -690,6 +722,8 @@ class Engine:
         return item, labels[choice.option]
 
     def request(self, user, intent) -> list[Reply]:
+        if user.admin and intent.intent != "readings_per_day":
+            return [Reply(texts.admin_only())]
         if intent.intent == "bill":
             return bill.request(self, user, intent)
         if intent.intent == "cancel_bill":
@@ -720,10 +754,16 @@ class Engine:
         return _questions_and_corrections_first(self._with_status(user, AWAITING))
 
     def _with_status(self, user, status) -> list[dict]:
-        return [i for i in self.store.pending(user.email) if i["status"] == status]
+        return [i for i in self._pending(user) if i["status"] == status]
+
+    def _pending(self, user) -> list[dict]:
+        """The user's pending items; for the admin only its place questions, so a card of an
+        account the admin also owns never shows."""
+        pending = self.store.pending(user.email)
+        return [i for i in pending if i["kind"] == place_question.KIND] if user.admin else pending
 
     def snapshot(self, user) -> Snapshot:
-        pending = self.store.pending(user.email)
+        pending = self._pending(user)
         for item in pending:
             if item["status"] == READING and meter_photo.stalled(self, item):
                 meter_photo.ask_retake(self, user, item)
@@ -772,6 +812,8 @@ class Engine:
 
     def greet(self, user) -> dict:
         """Writes the welcome for the account user works in, as that user's role there."""
+        if user.admin:
+            return self._append(user, "assistant", texts.admin_only())
         return self._append(user, "assistant", texts.welcome(user.role, user.account))
 
     def _append(self, user, role, text, card=None, image_key=None, choice=None) -> dict:

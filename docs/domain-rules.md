@@ -309,6 +309,10 @@ nothing.
   apartment asks which, with "כל הדירות" among the buttons.
 - **Reply.** Days with no readings are left out; a day's people are ordered by count, highest
   first.
+- **Admin.** The admin's count covers every account that holds apartments, one section per
+  account in its owner's address order, leaving out an account with no readings in the period. A
+  named person must be known in some account; a place name that opens with an owner's address
+  keeps that account alone.
 
 ## Delegates
 

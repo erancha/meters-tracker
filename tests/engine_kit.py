@@ -26,6 +26,7 @@ from common.store import Store
 
 ACCOUNT = "owner@x.com"
 USER = User(email=ACCOUNT, account=ACCOUNT, role="owner")
+ADMIN = User(email="admin@x.com", account="admin@x.com", role="owner", admin=True)
 
 
 def candidate(value, position, unit, unreadable=False, uncertain=False):

@@ -289,9 +289,15 @@ def _words(text: str) -> set[str]:
     return {w for w in _WORD_BREAKS.split(text.translate(_UNQUOTED).casefold()) if w}
 
 
+# Joins the parts of a place's name: property and apartment, and before them an owner's address
+# in the admin's place question
+PLACE_SEPARATOR = " / "
+
+
 def place_name(state: Account, apartment: dict) -> str:
     """An apartment as the owner names it: its property, then its own name."""
-    return f"{records(state, 'property')[apartment['property_id']]['name']} / {apartment['name']}"
+    prop = records(state, "property")[apartment["property_id"]]["name"]
+    return f"{prop}{PLACE_SEPARATOR}{apartment['name']}"
 
 
 def apartments_matching(state: Account, name: str) -> list[dict]:

@@ -1,7 +1,6 @@
 /**
  * Chat state over the `["chat", day]` queries: the shown day's history and the snapshot from the
- * backend, and the turns that extend them. The backend flags the admin's chat; here that becomes
- * locked, and the composer takes no input.
+ * backend, and the turns that extend them, with the backend's flag on the admin's chat.
  *
  * The owner may write while an earlier day is shown, so a correction is made beside the records
  * that day shows, but the server records every message under today. From the first turn sent on
@@ -241,7 +240,7 @@ export function useChat(api: Api, day: string) {
     messages,
     // Undefined until today's history has loaded too, which a turn on an earlier day reads.
     snapshot: todayChat.data === undefined ? undefined : chat.data?.snapshot,
-    locked: chat.data?.admin,
+    admin: chat.data?.admin,
     sendText: (text: string) =>
       turn.mutate({ body: async () => ({ text }), day, local: userMessage(text) }),
     sendPhotos: (files: File[]) => files.forEach(sendPhoto),

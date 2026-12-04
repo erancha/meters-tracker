@@ -51,10 +51,11 @@ describe("Chat", () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
   });
 
-  it("locks the composer when the backend serves the chat read-only", async () => {
+  it("lets the admin type but not attach photos", async () => {
     setup({ messages: history, snapshot: snapshot(null), admin: true });
 
-    expect(await screen.findByRole("textbox")).toBeDisabled();
+    expect(await screen.findByRole("textbox")).toBeEnabled();
+    expect(screen.getByRole("button", { name: texts.attach })).toBeDisabled();
   });
 
   it("shows a card message once, not as text and as card", async () => {

@@ -123,6 +123,11 @@ one, then the summary:
   and a place, each optional, the place resolved as for `list_readings`. The reply, rendered by
   `src/common/readings_per_day.py`, counts each day's readings by person; it is answered with a
   card waiting, as the readings list is.
+- **The admin.** The engine sends the admin's text to its own path: an answer to its waiting place
+  question goes to that card, a `readings_per_day` request is answered, replacing the question
+  when it asks one of its own, and anything else gets the admin reply. A new photo is refused
+  unstored and a failed one is not read again. Only the admin's place questions are shown to it
+  or answered; a typed answer names the place for the count to look up in every account.
 - **A follow-up.** A request (`bill`, `cancel_bill`, `update_bill`, `list_readings`,
   `readings_per_day`) keeps its classification on its message; a vacancy, which writes with no
   card, is never followed. The next typed message of the same day, with no card waiting, is

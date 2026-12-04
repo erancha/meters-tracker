@@ -1,7 +1,8 @@
 /**
  * The chat screen of one day: the thread, the failure notices, and the composer, driven by
  * useChat. On an earlier day the composer notes that what is sent now is recorded today; a closed
- * day, an earlier one with no reading to correct, disables the composer and drops the note.
+ * day, an earlier one with no reading to correct, disables the composer and drops the note. The
+ * admin, who manages no meters, may type but not attach photos.
  */
 import type { Api } from "../api";
 import { jerusalemDay, shownDayMonth } from "../messageTime";
@@ -21,7 +22,7 @@ export function Chat({ api, day, onOpen, focus = null, closed = false }: {
 }) {
   const {
     messages, snapshot, sendText, sendPhotos, choose, choosing, pending, failed, rejected,
-    retry, loadFailed, locked,
+    retry, loadFailed, admin,
   } = useChat(api, day);
   if (loadFailed) return <div className="alert" role="alert">{texts.loadFailed}</div>;
   if (snapshot === undefined) return null;
@@ -32,7 +33,7 @@ export function Chat({ api, day, onOpen, focus = null, closed = false }: {
                    focus={focus} />
       {failed && <div className="alert" role="alert">{texts.turnFailed}</div>}
       {rejected && <div className="alert" role="alert">{texts.imageRejected}</div>}
-      <Composer onSend={sendText} onPhotos={sendPhotos} locked={locked || closed}
+      <Composer onSend={sendText} onPhotos={sendPhotos} locked={closed} photosLocked={admin}
                 notice={closed || day === jerusalemDay()
                   ? null : texts.earlierDayNotice(shownDayMonth(day))} />
     </div>

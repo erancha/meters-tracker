@@ -16,6 +16,17 @@ describe("Composer", () => {
     expect(send()).toBeDisabled();
   });
 
+  it("keeps typing and sending when only photos are locked", async () => {
+    const onSend = vi.fn();
+    render(<Composer onSend={onSend} onPhotos={() => {}} photosLocked />);
+
+    expect(screen.getByRole("button", { name: texts.attach })).toBeDisabled();
+    await userEvent.type(box(), "שלום");
+    await userEvent.click(send());
+
+    expect(onSend).toHaveBeenCalledWith("שלום");
+  });
+
   it("disables send for an empty draft", () => {
     render(<Composer onSend={() => {}} onPhotos={() => {}} />);
 

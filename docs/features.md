@@ -179,8 +179,13 @@ leaves the address bar once shown, so a reload lands on the landing page.
 
 ## Admin
 
-- The deployment's admin address signs in to its own chat, but manages no meters: the message
-  box, the camera button and the send button are disabled.
+- The deployment's admin address signs in to its own chat, but manages no meters: the camera
+  button is disabled, and the only question it may type is how many readings were recorded each
+  day, which it gets over every account. One section per account is headed by the owner's address
+  and its total, leaving out accounts with no readings in the period. A place it names is looked
+  for in every account; an unknown one offers each apartment as "owner / property / apartment".
+  Any other message, and any photo, gets a reply saying what the admin can ask, which is also
+  the admin's welcome.
 
 ## Day panel
 

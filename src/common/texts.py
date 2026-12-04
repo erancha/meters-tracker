@@ -719,12 +719,23 @@ def per_day_unknown_person(address) -> str:
     return f"{address} לא עובד בחשבון ולא רשם בו קריאות."
 
 
+def admin_only() -> str:
+    return (
+        "כמנהל המערכת אפשר לשאול כאן רק כמה קריאות נרשמו בכל יום בכל החשבונות, "
+        'למשל: "כמה קריאות נרשמו בכל יום בחודש האחרון?"'
+    )
+
+
 def per_day_delegate_limit() -> str:
     return "אפשר לספור רק את הקריאות שלך ושל בעל החשבון."
 
 
 def per_day_header(start: date, end: date, total: int) -> str:
     return f"קריאות בין {fmt(start)} ל־{fmt(end)}: {total}"
+
+
+def per_day_account_header(owner, total: int) -> str:
+    return f"{owner}: {total}"
 
 
 def per_day_line(day: date, total: int, people: list) -> str:

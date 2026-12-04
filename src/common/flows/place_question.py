@@ -2,14 +2,17 @@
 which, with a button per candidate place, so a tap or a typed name completes the request.
 
 The item's data holds the request as the model classified it, the candidate places as the owner
-names them ("property / apartment"), the name that matched none, and whether every apartment is an
-answer, as for the readings list. The answer sets the request's name and sends it on as the
-message would have gone; a typed name that names no candidate asks again. Like the question flow,
-at most one waits, it comes first in the queue, and a newer card drops it. It holds no record:
-the request resolves its apartment again from a fresh read once answered.
+names them ("property / apartment", with the owner's address before them for the admin), the name
+that matched none, and whether every apartment is an answer, as for the readings list. The answer
+sets the request's name and sends it on as the message would have gone; a typed name that names
+no candidate asks again, and the admin's typed name goes to the request, which looks it up in
+every account. Like the question flow, at most one waits, it comes first in the queue, and a
+newer card drops it. It holds no record: the request resolves its apartment again from a fresh
+read once answered.
 
 - with_apartment: runs a request on the one apartment its name records, else asks which
-- start / answer: the card and its answer
+- start / ask_among / answer: the card, over the user's apartments or over places already
+  named, and its answer
 """
 
 from common import account, texts
@@ -56,12 +59,21 @@ def refresh(engine, user, item):
 
 
 def start(engine, user, intent: IntentResult, candidates: list[dict], unknown, allow_all: bool):
-    """Asks which of candidates the request means, in place of any waiting place question;
+    """Shows the card asking which apartment the request means, with a button per apartment
+    of candidates (apartments of the user's account) and, when allow_all, one for all of them;
     unknown is the name that matched no apartment, None when it matched several."""
     state = account.load(engine.store, user.account, user.role)
+    places = [account.place_name(state, a) for a in candidates]
+    return ask_among(engine, user, intent, places, unknown, allow_all)
+
+
+def ask_among(engine, user, intent: IntentResult, places: list[str], unknown, allow_all: bool):
+    """Shows the card asking which place the request means, with a button per name in places
+    (each as the request's name would record it), replacing any place question already waiting;
+    unknown and allow_all as for start."""
     data = {
         "intent": intent.model_dump(),
-        "places": sorted(account.place_name(state, a) for a in candidates),
+        "places": sorted(places),
         "unknown": unknown,
         "allow_all": allow_all,
     }
@@ -119,7 +131,13 @@ def answer(engine, user, item, action) -> list[Reply]:
         name = data["places"][int(key.removeprefix("place_"))]
     else:
         typed = None if intent is None else _typed_name(item, key, intent)
-        name = None if typed is None else _named(engine, user, item, typed)
+        if typed is None:
+            name = None
+        elif user.admin:
+            # The admin's places span every account, which the request itself searches.
+            name = typed
+        else:
+            name = _named(engine, user, item, typed)
         if name is None:
             return not_understood(card(item), key)
     drop(engine, user, item, [])

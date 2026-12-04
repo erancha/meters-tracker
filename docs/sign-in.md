@@ -121,5 +121,7 @@ belong to the signed-in address ([ADR 0002](adr/0002-google-sign-in-and-delegati
 Beside the owner and delegate roles, the deployment names one admin address in the `AdminEmail`
 stack parameter (`ADMIN_EMAIL`). `access.is_admin` compares the signed-in address with it,
 ignoring case and independently of the `access` table, so the admin keeps its ordinary account.
-The chat response carries the flag, and the browser app locks the composer on it; the backend
-refuses nothing ([ADR 0009](adr/0009-admin-is-a-stack-parameter.md)).
+Sign-in marks the admin on its user, and the engine answers the admin's text only with a readings
+count over every account; any other message, and any photo, gets a reply saying what the admin can
+ask. The browser app keeps the admin's photo button locked
+([ADR 0013](adr/0013-admin-asks-admin-requests-only.md)).
