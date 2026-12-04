@@ -80,6 +80,13 @@ def test_units_sum_reset_stretches():
     assert units([r1, r2, r3, r4], r1, r2) == 50
 
 
+def test_units_keep_one_decimal_with_no_float_residue():
+    r1, r2 = reading("2026-01-01", 700.1), reading("2026-02-01", 725.4)
+    assert units([r1, r2], r1, r2) == 25.3
+    r3 = reading("2026-03-01", 730.1)
+    assert units([r1, r2, r3], r1, r3) == 30
+
+
 def test_end_choice_exact():
     assert end_choice(READINGS, A, "2026-11-01") == EndChoice(C, None, None)
 

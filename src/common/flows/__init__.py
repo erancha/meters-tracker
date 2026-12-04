@@ -582,7 +582,7 @@ def summary(engine, user, meter, reading) -> Reply:
     following = readings[index + 1] if index + 1 < len(readings) else None
     since_previous = None
     if previous is not None and not reading["resets"]:
-        since_previous = reading["value"] - previous["value"]
+        since_previous = billing.reading_value(reading["value"] - previous["value"])
     start = billing.billing_start(meter, readings)
     start_date = start_units = amount = None
     if start["seq"] != reading["seq"]:

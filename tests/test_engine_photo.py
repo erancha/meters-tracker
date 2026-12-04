@@ -711,6 +711,16 @@ def test_an_uncertain_value_is_proposed_with_its_doubt(env, ddb):
     assert [r["value"] for r in kit.readings("W-1250")] == [1000, 1250]
 
 
+def test_a_reading_keeps_one_decimal_from_card_to_consumption(env, ddb):
+    kit = Kit()
+    _water_apartment(kit, [reading("2026-10-01", 700.1)])
+    card = kit.send_photo(water(725.4)).snapshot.card
+    assert "725.4" in card_text(card)
+    reply = kit.choose("confirm").replies[0].text
+    assert [r["value"] for r in kit.readings("W-1250")] == [700.1, 725.4]
+    assert "25.3" in reply
+
+
 def test_a_certain_value_names_no_doubt(env, ddb):
     kit = Kit()
     _water_apartment(kit, [reading("2026-10-01", 1000)])

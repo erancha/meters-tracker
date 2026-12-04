@@ -200,7 +200,8 @@ before every other one names the next reading and says there is no reading befor
 - **Units** of a meter over a bill's stretch run from its start reading to its end reading,
   counting only readings that are not late. A reading flagged as a reset ends one accumulation
   at the reading before it and starts the next at itself; the stretch's units are the sum.
-  Consumption is per meter, so a replaced meter and its successor are separate lines.
+  Consumption is per meter, so a replaced meter and its successor are separate lines. A reading
+  holds one digit after the decimal point, as the meter shows it, and units keep that one digit.
 - **Charge** is the units × the price for the meter's type, rounded to 2 decimal places. A bill
   line's price comes from the tariff with the latest effective date on or before its end
   reading's date; a reading's reply uses the reading's own date. With no tariff in force on that

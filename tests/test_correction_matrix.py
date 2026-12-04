@@ -481,7 +481,7 @@ def _value_for(op: Op, state_name: str, seeded: Account, index) -> str | None:
 
 # One value per kind that its parser rejects.
 INVALID = {
-    "whole": "שלושים",
+    "reading": "שלושים",
     "serial": " ",
     "date": "2026-02-30",
     "future_date": "מחר",

@@ -32,9 +32,10 @@ from typing import Literal, Protocol
 import anthropic
 import boto3
 import openai
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from common import prompts
+from common.billing import reading_value
 from common.log import get_logger
 
 logger = get_logger(__name__)
@@ -61,11 +62,16 @@ PRICE_PER_MILLION = {
 
 
 class Candidate(BaseModel):
-    value: int | None
+    value: float | None
     position: Literal["top", "bottom", "single"]
     unit: str | None
     unreadable_digits: bool
     note: str
+
+    @field_validator("value")
+    @classmethod
+    def _one_decimal(cls, value: float | None) -> float | None:
+        return None if value is None else reading_value(value)
 
 
 class MeterReadingResult(BaseModel):

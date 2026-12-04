@@ -20,7 +20,7 @@ TODAY = date(2026, 11, 1)
 
 # One field per kind: kind -> (record, field)
 BY_KIND = {
-    "whole": ("reading", "value"),
+    "reading": ("reading", "value"),
     "serial": ("reading", "serial"),
     "date": ("reading", "date"),
     "months": ("apartment", "hint_months"),
@@ -41,8 +41,10 @@ BY_KIND = {
 @pytest.mark.parametrize(
     "kind, raw, expected",
     [
-        ("whole", "39269", 39269),
-        ("whole", " 0 ", 0),
+        ("reading", "39269", 39269),
+        ("reading", " 0 ", 0),
+        ("reading", "39269.3", 39269.3),
+        ("reading", "39269.0", 39269),
         ("serial", " 12-345 ", "12-345"),
         ("serial", " כניסה  מזרח ", "כניסה_מזרח"),
         ("date", "2026-11-01", "2026-11-01"),
@@ -77,11 +79,12 @@ def test_parse_valid(kind, raw, expected):
 @pytest.mark.parametrize(
     "kind, raw",
     [
-        ("whole", "39269.3"),
-        ("whole", "-1"),
-        ("whole", "abc"),
-        ("whole", ""),
-        ("whole", None),
+        ("reading", "39269.35"),
+        ("reading", "39269."),
+        ("reading", "-1"),
+        ("reading", "abc"),
+        ("reading", ""),
+        ("reading", None),
         ("serial", "  "),
         ("date", "2026-11-02"),
         ("date", "01/11/2026"),
@@ -200,7 +203,7 @@ def test_tomorrow_is_rejected_for_a_reading_and_accepted_for_a_tariff_date():
 
 # (record, field) -> (kind, key), pinned for every entry so a wrong kind fails the suite
 EXPECTED_KINDS = {
-    ("card", "value"): ("whole", False),
+    ("card", "value"): ("reading", False),
     ("card", "date"): ("date", False),
     ("card", "serial"): ("serial", False),
     ("card", "meter_type"): ("meter_type", False),
@@ -213,7 +216,7 @@ EXPECTED_KINDS = {
     ("card", "water_price"): ("price", False),
     ("card", "effective_date"): ("future_date", False),
     ("card", "delegate_address"): ("email", False),
-    ("reading", "value"): ("whole", False),
+    ("reading", "value"): ("reading", False),
     ("reading", "date"): ("date", True),
     ("reading", "serial"): ("serial", True),
     ("reading", "resets"): ("flag", False),

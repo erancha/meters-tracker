@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from common import texts
+from common.billing import reading_value
 from common.dates import parse_iso
 
 METER_TYPES = ("water", "electricity")
@@ -92,7 +93,7 @@ class Target:
 
 # (record, field name) -> (kind, is key, text concept)
 _SPEC = {
-    ("card", "value"): ("whole", False, "value"),
+    ("card", "value"): ("reading", False, "value"),
     ("card", "date"): ("date", False, "date"),
     ("card", "serial"): ("serial", False, "serial"),
     ("card", "meter_type"): ("meter_type", False, "meter_type"),
@@ -105,7 +106,7 @@ _SPEC = {
     ("card", "water_price"): ("price", False, "water_price"),
     ("card", "effective_date"): ("future_date", False, "effective_date"),
     ("card", "delegate_address"): ("email", False, "delegate_address"),
-    ("reading", "value"): ("whole", False, "value"),
+    ("reading", "value"): ("reading", False, "value"),
     ("reading", "date"): ("date", True, "date"),
     ("reading", "serial"): ("serial", True, "serial"),
     ("reading", "resets"): ("flag", False, "resets"),
@@ -152,6 +153,14 @@ def _whole(raw: str) -> int:
     if not re.fullmatch(r"[0-9]+", text):
         raise ValueError(raw)
     return int(text)
+
+
+def _reading(raw: str) -> float:
+    """A meter reading as typed: digits, with one digit after a decimal point at most."""
+    text = raw.strip()
+    if not re.fullmatch(r"[0-9]+(\.[0-9])?", text):
+        raise ValueError(raw)
+    return reading_value(float(text))
 
 
 def prepaid_amount(shekels: int) -> int | None:
@@ -232,7 +241,7 @@ def _member(raw: str, options) -> str:
 
 
 _PARSERS = {
-    "whole": lambda raw, today: _whole(raw),
+    "reading": lambda raw, today: _reading(raw),
     "serial": lambda raw, today: normalize_serial(raw),
     "date": _date,
     "future_date": lambda raw, today: _future_date(raw),

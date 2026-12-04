@@ -2,6 +2,8 @@
 
 Invariants:
 - Readings arrive sorted by date, seq. A reading's key is "<date>#<seq>".
+- A reading's value and every difference of values hold one decimal (reading_value), as the
+  meter shows it.
 - A meter's billing start is the reading its billed_to names (the end of its latest bill), or its
   earliest counted reading while it has never been billed.
 - A reading flagged late was dated on or before the billing start; it is kept as history and no
@@ -10,6 +12,7 @@ Invariants:
   before it and starts a new stretch at itself; units are the sum over stretches.
 
 Core pieces:
+- reading_value: a value or a difference of values to one decimal, a whole one as an int
 - counted / billing_start / unbilled / is_late: which readings count and where the next bill starts
 - units / first_drop / end_choice: units over a stretch, the first place its value runs back
   with no reset, and the readings a requested end date can mean
@@ -55,7 +58,7 @@ class Line:
     type: str
     start: dict
     end: dict
-    units: int
+    units: float
     price: float | None
     amount: float | None
     tariff_changed: bool
@@ -92,7 +95,14 @@ def is_late(meter: dict, readings: list, day: str) -> bool:
     return meter["billed_to"] is not None and day <= billing_start(meter, readings)["date"]
 
 
-def units(readings: list, start: dict, end: dict) -> int:
+def reading_value(value: float) -> float:
+    """value to one decimal, whole as an int: subtracting one-decimal floats leaves residue
+    (725.4 - 700.1 is 25.299999999999955), and a whole value shows with no decimal."""
+    kept = round(value, 1)
+    return int(kept) if kept.is_integer() else kept
+
+
+def units(readings: list, start: dict, end: dict) -> float:
     in_stretch = [r for r in counted(readings) if _key(start) <= _key(r) <= _key(end)]
     total = 0
     stretch_start = start
@@ -100,7 +110,7 @@ def units(readings: list, start: dict, end: dict) -> int:
         if current["resets"]:
             total += previous["value"] - stretch_start["value"]
             stretch_start = current
-    return total + end["value"] - stretch_start["value"]
+    return reading_value(total + end["value"] - stretch_start["value"])
 
 
 def first_drop(readings: list, start: dict, end: dict) -> tuple[dict, dict] | None:
@@ -186,7 +196,7 @@ def price_in(tariffs: list, meter_type: str, d: date) -> float | None:
     return None if tariff is None else tariff[PRICES[meter_type]]
 
 
-def priced(meter_type, units: int, start_day: str, end_day: str, tariffs: list) -> tuple:
+def priced(meter_type, units: float, start_day: str, end_day: str, tariffs: list) -> tuple:
     """(price, amount, tariff_changed) of a stretch's units: the price in force on end_day, None
     with its amount when none prices the type, and whether the type's price changed inside: a
     price was in force on start_day and differs from end_day's. A first tariff that starts inside

@@ -17,6 +17,7 @@ from openai.lib._pydantic import to_strict_json_schema
 from common import prompts
 from common.model import (
     MAX_LOOKUPS,
+    Candidate,
     ClaudeModel,
     IntentResult,
     MeterReadingResult,
@@ -114,6 +115,16 @@ def test_build_model_picks_the_provider(monkeypatch, spec, cls, model_id):
     model = build_model(spec, "key")
     assert isinstance(model, cls)
     assert model.model_id == model_id
+
+
+@pytest.mark.parametrize(
+    ("read", "kept"), [(725.4, 725.4), (725.44, 725.4), (725.0, 725), (None, None)]
+)
+def test_a_candidate_value_keeps_one_decimal(read, kept):
+    value = Candidate(
+        value=read, position="single", unit="m3", unreadable_digits=False, note=""
+    ).value
+    assert value == kept and type(value) is type(kept)
 
 
 @pytest.mark.parametrize("spec", ["claude-opus-5-5", "anthropic:", "gemini:pro"])

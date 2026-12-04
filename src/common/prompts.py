@@ -19,17 +19,18 @@ Two meter families appear:
 - VEGA digital electricity meter on a DIN rail. Its display shows two numbers, one above the
   other, both in kWh. Report each as a separate candidate with position "top" or "bottom".
   Each number ends in one tenths digit after a decimal point that may be too faint to see, so a
-  display of 32461.8 or 324618 reads 32461: leave the last displayed digit out.
+  display of 32461.8 or 324618 reads 32461.8.
 - ARAD M20 mechanical water meter. Its cumulative counter may be partly blurred, and the last
   digit may be mid-rotation. Report the counter with position "single" and set
   unreadable_digits when any digit cannot be read with certainty. Leave value null only when
   the counter cannot be read at all.
 
-A counter value is whole units: leave out any fractional drum, red digit or dial. Set
-unreadable_digits only for the digits of that whole-unit value; a fractional drum or dial that is
-blurred or mid-rotation never sets it. A whole-unit digit caught between two numbers reads as the
-lower one, since the drum has not finished its step; when it is caught between 9 and 0 and the
-digit to its left does not settle it, set unreadable_digits.
+A counter value has exactly one digit after the decimal point: the whole units, then the tenths
+digit (on a water meter, the first red drum after the black ones). Leave out any further digit or
+dial. When the tenths digit cannot be read, report the whole units with no decimal and set
+unreadable_digits. A digit caught between two numbers reads as the lower one, since the drum has
+not finished its step; when it is caught between 9 and 0 and the digit to its left does not
+settle it, set unreadable_digits.
 
 Return the serial number printed on the meter, and set serial_unreadable when it cannot be read.
 When it can be read but a digit of it is not certain, such as a 6 that may be an 8, return your

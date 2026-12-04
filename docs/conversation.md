@@ -14,9 +14,10 @@ checks, values and lifecycles those flows apply are in [Domain rules](domain-rul
 ## A meter photo
 
 Each photo is its own turn. The model returns the meter type, the serial with whether any of its
-digits is uncertain, every counter value it sees with its position on the display (`top` and
-`bottom` on a two-number electricity display, in whole kWh without the tenths digit the display
-ends in, `single` on a water counter), whether any digit is unreadable, and the label the owner
+digits is uncertain, every counter value it sees to one decimal with its position on the display
+(`top` and `bottom` on a two-number electricity display, `single` on a water counter), whether
+any digit is unreadable (a tenths digit that cannot be read leaves the value whole and marks it
+so), and the label the owner
 added beside the meter as written (handwritten text first, else a sticker or text typed onto the
 photo, never the maker's brand or markings), read in the direction it is written (often
 sideways), or none when it cannot be read; owners write the apartment's name there, and on an
