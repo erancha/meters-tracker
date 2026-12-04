@@ -377,6 +377,41 @@ def test_the_place_questions_offer_existing_names_as_buttons(env, ddb):
     assert kit.choose("name_0").snapshot.card["kind"] == "link"
 
 
+def _two_apartments_one_with_a_water_meter(kit, retired_at=None):
+    prop = kit.store.put_property(ACCOUNT, "לאונר 18")
+    prepaid = {"electricity": None, "water": None}
+    front = kit.store.put_apartment(ACCOUNT, prop["id"], "קדמית", 2, prepaid)
+    kit.store.put_apartment(ACCOUNT, prop["id"], "אחורית", 2, prepaid)
+    kit.meter(front, "W-1", "water", [reading("2026-10-01", 10)], retired_at=retired_at)
+    kit.meter(front, "E-1", "electricity", [reading("2026-10-01", 10)])
+
+
+def test_the_apartment_buttons_leave_out_apartments_with_a_live_meter_of_the_type(env, ddb):
+    kit = Kit()
+    _two_apartments_one_with_a_water_meter(kit)
+    kit.send_photo(water(serial="X-777"))
+    card = kit.choose("name_0").snapshot.card
+    assert [o["label"] for o in card["options"]] == ["אחורית"]
+
+
+def test_an_apartment_whose_meter_of_the_type_is_retired_is_offered(env, ddb):
+    kit = Kit()
+    _two_apartments_one_with_a_water_meter(kit, retired_at="2026-10-15")
+    kit.send_photo(water(serial="X-777"))
+    card = kit.choose("name_0").snapshot.card
+    assert [o["label"] for o in card["options"]] == ["אחורית", "קדמית"]
+
+
+def test_typing_an_apartment_left_off_the_buttons_replaces_its_meter(env, ddb):
+    kit = Kit([edit("apartment", "קדמית")])
+    _two_apartments_one_with_a_water_meter(kit)
+    kit.send_photo(water(serial="X-777"))
+    kit.choose("name_0")
+    assert kit.say("קדמית").snapshot.card["kind"] == "replaced"
+    [item] = kit.store.pending(USER.email)
+    assert item["data"]["replaced_serial"] == "W-1"
+
+
 def test_the_place_questions_offer_the_existing_names_in_alphabetical_order(env, ddb):
     kit = Kit()
     first = kit.store.put_property(ACCOUNT, "נחמיה")

@@ -61,9 +61,10 @@ would otherwise be saved as today's reading.
   apartment also asks every how many months the owner usually bills it, its hint
   ([Bill lifecycle](domain-rules.md#bill-lifecycle)): buttons for one to three months with
   `default_hint_months` marked, or a typed number. The questions offer the existing names as
-  buttons; the apartment question also offers
-  the handwritten label as a new apartment's name, highlighted, unless it already names one of
-  the property's apartments. A typed name that is not an existing one but is a prefix of one, or
+  buttons, leaving out an apartment that already has a live meter of the photo's type, since
+  choosing it replaces that meter and is done by typing its name; the apartment question also
+  offers the handwritten label as a new apartment's name, highlighted, unless it already names
+  one of the property's apartments. A typed name that is not an existing one but is a prefix of one, or
   within two single-letter edits of one, asks whether that name was meant; a name chosen as new, by
   that question or by the label's button, is not asked about. The final card shows everything
   that will be created; on confirmation the property and apartment are created as needed, the

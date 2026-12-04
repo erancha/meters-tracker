@@ -7,7 +7,8 @@ unbilled stretch suggests a bill; its buttons offer one to three months, with th
 marked, and a typed number of months answers too. next_step derives the step from what is filled, so
 a typed answer and a correction are the same thing on any step: an edit of a field, then next_step,
 so a typo in a name is fixed by typing the name again rather than by cancelling. The property and
-apartment questions offer the existing names as buttons; the apartment question also offers the
+apartment questions offer the existing names as buttons, leaving out an apartment that has a live
+meter of the photo's type, which only a typed name chooses; the apartment question also offers the
 label handwritten beside the meter as a new apartment's name. A new typed name close to an existing
 one first asks which was meant (property_near, apartment_near). The summary card of a new apartment
 shows its hint and the configured monthly prepaid amounts, each of which a typed value changes.
@@ -86,8 +87,11 @@ NEAR_EDITS = 2
 
 
 def _name_options(d) -> dict[str, str]:
-    """Option id -> the existing name its button answers the question with."""
-    return {f"name_{i}": name for i, name in enumerate(d["choices"])}
+    """Option id -> the existing name its button answers the question with. The apartment
+    question leaves out the apartments taken: an apartment has one live meter of a type, so
+    choosing one means replacing its meter, which the owner does by typing its name."""
+    offered = [name for name in d["choices"] if name not in d["taken"]]
+    return {f"name_{i}": name for i, name in enumerate(offered)}
 
 
 # The apartment question's button for the handwritten label, which the owner usually writes
@@ -236,6 +240,7 @@ def _begin(engine, item):
         property_new=True,
         property_id=None,
         choices=[],
+        taken=[],
         apartment=None,
         apartment_new=True,
         apartment_id=None,
@@ -348,8 +353,9 @@ def answer(engine, user, item, action) -> list[Reply]:
 def _match_property(engine, user, data):
     """Sets what the typed property name means in the account, and the names the next question
     lists, in alphabetical order: the account's properties until one is named, then that
-    property's apartments."""
+    property's apartments, with taken naming those that have a live meter of the photo's type."""
     properties = engine.store.properties(user.account)
+    data["taken"] = []
     if data["property"] is None:
         data["choices"] = sorted(p["name"] for p in properties)
         return
@@ -360,10 +366,15 @@ def _match_property(engine, user, data):
     if matches:
         [prop] = matches
         data["property_id"] = prop["id"]
-        data["choices"] = sorted(
+        apartments = [
+            a for a in engine.store.apartments(user.account) if a["property_id"] == prop["id"]
+        ]
+        data["choices"] = sorted(a["name"] for a in apartments)
+        meters = engine.store.meters(user.account)
+        data["taken"] = sorted(
             a["name"]
-            for a in engine.store.apartments(user.account)
-            if a["property_id"] == prop["id"]
+            for a in apartments
+            if any(m["type"] == data["meter_type"] for m in apartment_meters(meters, a["id"]))
         )
 
 
