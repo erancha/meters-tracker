@@ -726,22 +726,31 @@ def admin_only() -> str:
     )
 
 
-def per_day_delegate_limit() -> str:
-    return "אפשר לספור רק את הקריאות שלך ושל בעל החשבון."
-
-
 def per_day_header(start: date, end: date, total: int) -> str:
     return f"קריאות בין {fmt(start)} ל־{fmt(end)}: {total}"
+
+
+def opening_question(days: int) -> str:
+    return f"כמה קריאות נרשמו בכל יום ב־{days} הימים האחרונים?"
+
+
+def opening_header(days: int, total: int) -> str:
+    return f"קריאות ב־{days} הימים האחרונים: {total}"
 
 
 def per_day_account_header(owner, total: int) -> str:
     return f"{owner}: {total}"
 
 
-def per_day_line(day: date, total: int, people: list) -> str:
-    """people holds (address, count) pairs in the order shown."""
-    counted = ", ".join(f"{address} {count}" for address, count in people)
-    return f"{fmt(day)} — {total}: {counted}"
+def per_day_lines(day: date, total: int, people: list) -> list[str]:
+    """A day's lines: its date and count, naming the one person who read that day, else followed
+    by a line per person; people holds (address, count) pairs in the order shown. No address
+    sits between two numbers, which a right-to-left line would show side by side."""
+    counted = "קריאה אחת" if total == 1 else f"{total} קריאות"
+    if len(people) == 1:
+        [(address, _)] = people
+        return [f"{fmt(day)} — {counted} ({address})"]
+    return [f"{fmt(day)} — {counted}", *(f"• {address}: {count}" for address, count in people)]
 
 
 def previous_request(text: str, intent) -> str:

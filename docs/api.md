@@ -19,7 +19,8 @@ resolving the JWT's email to an account ([Sign-in](sign-in.md#accounts-and-roles
   The optional `day` query (`YYYY-MM-DD`) names the day, today by default; a malformed one is a
   400 `invalid_request`. Today's response also carries `earlier_failed`, the photos of earlier
   days still marked failed, read by a filtered query of the address's messages; it is empty for
-  an earlier day. An account's first load adds a welcome, and a day's first load may add a
+  an earlier day. An account's first load adds a welcome, and a day's first load, that one
+  included, adds a question for the last days' readings count with its reply and may add a
   greeting ([Bill lifecycle](domain-rules.md#bill-lifecycle)).
 - `POST /turn` — one user action, exactly one of `{"text"}`, `{"image", "media_type", "note"?}`
   with a base64 JPEG or PNG of at most 4 MiB, or `{"choice": {"pending", "version", "option"}}`

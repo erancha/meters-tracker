@@ -89,11 +89,11 @@ def test_the_admin_counts_every_account_in_sections(env, ddb):
         texts.per_day_header(START, TODAY, 3),
         "",
         texts.per_day_account_header("a@x.com", 1),
-        texts.per_day_line(date(2026, 11, 10), 1, [("a@x.com", 1)]),
+        *texts.per_day_lines(date(2026, 11, 10), 1, [("a@x.com", 1)]),
         "",
         texts.per_day_account_header("b@x.com", 2),
-        texts.per_day_line(date(2026, 11, 12), 1, [("dana@x.com", 1)]),
-        texts.per_day_line(date(2026, 11, 10), 1, [("b@x.com", 1)]),
+        *texts.per_day_lines(date(2026, 11, 12), 1, [("dana@x.com", 1)]),
+        *texts.per_day_lines(date(2026, 11, 10), 1, [("b@x.com", 1)]),
     ]
 
 
@@ -112,7 +112,7 @@ def test_the_admin_names_a_person_of_any_account(env, ddb):
     assert _count(kit, address="dana@x.com")[1:] == [
         "",
         texts.per_day_account_header("b@x.com", 1),
-        texts.per_day_line(date(2026, 11, 12), 1, [("dana@x.com", 1)]),
+        *texts.per_day_lines(date(2026, 11, 12), 1, [("dana@x.com", 1)]),
     ]
     assert _count(kit, address="nobody@x.com") == [texts.per_day_unknown_person("nobody@x.com")]
 
@@ -137,7 +137,7 @@ def test_an_unknown_place_asks_with_owner_labelled_buttons(env, ddb):
         texts.per_day_header(START, TODAY, 1),
         "",
         texts.per_day_account_header("a@x.com", 1),
-        texts.per_day_line(date(2026, 11, 10), 1, [("a@x.com", 1)]),
+        *texts.per_day_lines(date(2026, 11, 10), 1, [("a@x.com", 1)]),
     ]
 
 

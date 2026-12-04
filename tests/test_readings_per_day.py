@@ -86,12 +86,20 @@ def test_reply_lists_header_then_a_line_per_day():
     ]
     assert readings_per_day.reply(rows, START, END).split("\n") == [
         texts.per_day_header(START, END, 4),
-        texts.per_day_line(date(2026, 12, 3), 3, [("a@x.com", 2), ("b@x.com", 1)]),
-        texts.per_day_line(date(2026, 11, 28), 1, [("b@x.com", 1)]),
+        *texts.per_day_lines(date(2026, 12, 3), 3, [("a@x.com", 2), ("b@x.com", 1)]),
+        *texts.per_day_lines(date(2026, 11, 28), 1, [("b@x.com", 1)]),
     ]
-    assert texts.per_day_line(date(2026, 12, 3), 3, [("a@x.com", 2), ("b@x.com", 1)]) == (
-        "03/12/2026 — 3: a@x.com 2, b@x.com 1"
-    )
+    assert texts.per_day_lines(date(2026, 12, 3), 3, [("a@x.com", 2), ("b@x.com", 1)]) == [
+        "03/12/2026 — 3 קריאות",
+        "• a@x.com: 2",
+        "• b@x.com: 1",
+    ]
+    assert texts.per_day_lines(date(2026, 11, 28), 12, [("b@x.com", 12)]) == [
+        "28/11/2026 — 12 קריאות (b@x.com)"
+    ]
+    assert texts.per_day_lines(date(2026, 11, 28), 1, [("b@x.com", 1)]) == [
+        "28/11/2026 — קריאה אחת (b@x.com)"
+    ]
 
 
 def test_reply_says_so_when_the_period_is_empty():

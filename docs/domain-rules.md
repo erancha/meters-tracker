@@ -174,6 +174,12 @@ before every other one names the next reading and says there is no reading befor
   An apartment's hint is corrected like any saved field.
 - **Welcome.** The first `GET /chat` of an account with no messages adds a welcome that says to
   start with a photo of a water or electricity meter.
+- **Opening count.** The first `GET /chat` of a day that has no message yet, the account's
+  first included after its welcome, opens with a user message asking for the readings count of
+  the last `opening_count_days` days, today included ([Readings per day](#readings-per-day)),
+  and its reply, for an account that holds apartments: a header naming the number of days and
+  the total, then the day lines, with no line saying a period is empty. The admin's reply
+  covers every account, and the admin gets no greeting or report of its own.
 - **Greeting.** The first `GET /chat` of a day that has no message yet adds a greeting naming
   every live meter of a non-vacant apartment whose billing start lies the apartment's hint or
   longer before today, with that date and the number of days since; with none, it adds nothing.
@@ -301,10 +307,9 @@ nothing.
 - **Period.** Named dates bound it, both included, ending today when no end is named. With no
   start named it reaches back from its end the months named, 1 to 24, or
   `readings_per_day_default_months` when the request names none. A start after the end is refused.
-- **Person.** The owner counts everyone in the account; a named address, lowercased, must be
-  the owner's, a delegate's or one that recorded a reading there, so a removed delegate's
-  readings still count, and any other is refused. A delegate counts only their own readings and
-  the owner's, and naming anyone else is refused.
+- **Person.** The owner and a delegate count everyone in the account; a named address,
+  lowercased, must be the owner's, the asker's, a delegate's or one that recorded a reading
+  there, so a removed delegate's readings still count, and any other is refused.
 - **Place.** The chosen apartments' meters count, retired ones included; a place that names no
   apartment asks which, with "כל הדירות" among the buttons.
 - **Reply.** Days with no readings are left out; a day's people are ordered by count, highest

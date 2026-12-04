@@ -181,11 +181,15 @@ def test_vacant_intent_marks_the_apartment(env, ddb):
 
 
 def _greeting(kit):
-    """The messages of the first load of a new day, after a message on the day before."""
+    """The messages of the first load of a new day, after a message on the day before, past the
+    question for the readings count that opens it and its reply."""
     kit.say("שלום")
     kit.today = date(2026, 10, 30)
     messages, _ = kit.engine.load(kit.user)
-    return [m["text"] for m in messages]
+    question, opening, *rest = [m["text"] for m in messages]
+    assert question == texts.opening_question(7)
+    assert opening.split("\n")[0] == texts.opening_header(7, 0)
+    return rest
 
 
 def test_greeting_names_unbilled(env, ddb):

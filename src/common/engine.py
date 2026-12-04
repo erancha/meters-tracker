@@ -41,8 +41,8 @@ queue to a card shown earlier shows that card again at the end of the chat, so t
 message answers is always the latest one. A photo still being read after the api Lambda's time
 limit was being read by an invocation that was killed, so the snapshot turns it into a retake card
 and the queue clears. "Today" is the injected clock throughout, including the date prefix of every
-pending seq and message timestamp, so the once-a-day greeting and the reading dates agree on what
-day it is.
+pending seq and message timestamp, so the once-a-day count and greeting and the reading dates
+agree on what day it is.
 
 Flows mark a bill for its report during a turn: a saved bill, a tariff that prices a bill's
 last unpriced meter, and a correction that changes a bill, which names the report it replaces.
@@ -780,22 +780,37 @@ class Engine:
 
     def load(self, user, day=None) -> tuple[list[dict], Snapshot]:
         """The messages of day, today when None, with the snapshot, its card rebuilt first. An
-        address with no message at all gets the welcome, and the first load of today the greeting
-        when a meter has gone unbilled past its apartment's hint."""
+        address with no message at all gets the welcome. The first load of today, the first
+        visit's included, then adds a question for the readings count of the last days with its
+        reply and, except for the admin, the greeting when a meter has gone unbilled past its
+        apartment's hint and the failed reports sent again."""
         today = self.clock().isoformat()
         day = today if day is None else day
         self._renew_shown(user)
         messages = self.store.messages(user.email, day)
+        opens_today = day == today and not messages
         if not self.store.has_messages(user.email):
             messages.append(self.greet(user))
-        elif day == today and not messages:
-            due = bill.due_for_bill(self, user)
-            if due:
-                greeting = texts.greeting(due, self.clock())
-                messages.append(self._append(user, "assistant", greeting))
-            for reply in self._resend_failed_reports(user):
-                messages.append(self._append(user, "assistant", reply.text))
+        if opens_today:
+            opening = readings_per_day.opening(self, user)
+            if opening is not None:
+                question, reply = opening
+                messages.append(self._append(user, "user", question))
+                messages.append(self._append(user, "assistant", reply))
+            if not user.admin:
+                messages.extend(self._reminders(user))
         return messages, self.snapshot(user)
+
+    def _reminders(self, user) -> list[dict]:
+        """Writes the greeting naming the meters unbilled too long, if any, and the replies of the
+        failed reports sent again."""
+        written = []
+        due = bill.due_for_bill(self, user)
+        if due:
+            written.append(self._append(user, "assistant", texts.greeting(due, self.clock())))
+        for reply in self._resend_failed_reports(user):
+            written.append(self._append(user, "assistant", reply.text))
+        return written
 
     def earlier_failed(self, user, day=None) -> list[dict]:
         """The user's photos from days before today still marked failed, oldest first, when day

@@ -39,6 +39,11 @@ leaves the address bar once shown, so a reload lands on the landing page.
 - A new account's thread opens with a welcome that says to start with a meter photo. A
   delegate's first visit names the owner's address, says the delegate works in that account,
   and that bill reports go to that address.
+- A new day's thread, the first visit's included after its welcome, opens as if the user had
+  asked "כמה קריאות נרשמו בכל יום ב־7 הימים האחרונים?": that question in the user's bubble, then
+  the reply "קריאות ב־7 הימים האחרונים: 5" with a line per day with readings as in the count
+  question above, over the whole account for the owner and a delegate alike. An earlier day and
+  later visits of the same day show it as written.
 - At the bottom, the composer holds the camera button, the draft and the send button. Send is
   disabled only while the draft is empty. A typed reply is sent even while the card awaiting
   an answer offers a confirm button; the server reads it with that card as context.
@@ -93,10 +98,10 @@ leaves the address bar once shown, so a reload lands on the landing page.
   reply.
 - "כמה קריאות נרשמו בכל יום?", or "...בחודשיים האחרונים", "...בקדמית", or "כמה קריאות רשמה
   dana@x.com?", counts the readings of each day by the person who recorded them: a line with the
-  period and its total, then a line per day with readings, newest first, such as
-  "03/12/2026 — 3: owner@x.com 2, dana@x.com 1". With no period named it covers the last three
-  months; no card, nothing changes. A delegate who asks sees only their own readings and the
-  owner's.
+  period and its total, then each day with readings, newest first: one line when one person
+  read that day ("03/12/2026 — 12 קריאות (dana@x.com)"), else the day's line followed by a line
+  per person ("• owner@x.com: 2"). With no period named it covers the last three months; no
+  card, nothing changes. A delegate who asks sees everyone in the account, as the owner does.
 - A request whose apartment the app cannot tell, unknown or shared by two properties, asks
   "לאיזו דירה הכוונה?" with a button per apartment; tapping one, or writing its name, completes
   the request.
@@ -185,7 +190,8 @@ leaves the address bar once shown, so a reload lands on the landing page.
   and its total, leaving out accounts with no readings in the period. A place it names is looked
   for in every account; an unknown one offers each apartment as "owner / property / apartment".
   Any other message, and any photo, gets a reply saying what the admin can ask, which is also
-  the admin's welcome.
+  the admin's welcome, shown on the first visit only. Each new day opens with the question for
+  the last seven days' count and its reply over every account, and nothing else.
 
 ## Day panel
 

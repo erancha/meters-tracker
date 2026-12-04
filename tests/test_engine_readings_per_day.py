@@ -1,6 +1,6 @@
 """The readings_per_day request in chat: its period (three months back by default, a span of
 months back, or named dates), a person named by address, a place, and the replies that refuse a
-period or a person it cannot count."""
+period or a person it cannot count; a delegate counts as the owner does."""
 
 from datetime import date
 
@@ -31,7 +31,7 @@ def test_no_period_covers_three_months_back(env, ddb):
     kit.meter(kit.apartment(), "W-1", "water", [reading("2026-09-02", 1), reading("2026-09-03", 2)])
     assert _lines(kit) == [
         texts.per_day_header(date(2026, 9, 3), TODAY, 1),
-        texts.per_day_line(date(2026, 9, 3), 1, [(ACCOUNT, 1)]),
+        *texts.per_day_lines(date(2026, 9, 3), 1, [(ACCOUNT, 1)]),
     ]
 
 
@@ -40,7 +40,7 @@ def test_relative_span_uses_months_back(env, ddb):
     kit.meter(kit.apartment(), "W-1", "water", [reading("2026-10-02", 1), reading("2026-11-03", 2)])
     assert _lines(kit, relative_span=True, months_back=1) == [
         texts.per_day_header(date(2026, 11, 3), TODAY, 1),
-        texts.per_day_line(date(2026, 11, 3), 1, [(ACCOUNT, 1)]),
+        *texts.per_day_lines(date(2026, 11, 3), 1, [(ACCOUNT, 1)]),
     ]
 
 
@@ -49,7 +49,7 @@ def test_named_dates_bound_the_period(env, ddb):
     kit.meter(kit.apartment(), "W-1", "water", [reading("2026-01-10", 1), reading("2026-02-10", 2)])
     assert _lines(kit, start_date="2026-01-01", end_date="2026-01-31") == [
         texts.per_day_header(date(2026, 1, 1), date(2026, 1, 31), 1),
-        texts.per_day_line(date(2026, 1, 10), 1, [(ACCOUNT, 1)]),
+        *texts.per_day_lines(date(2026, 1, 10), 1, [(ACCOUNT, 1)]),
     ]
     assert _lines(kit, start_date="2026-02-01")[0] == texts.per_day_header(
         date(2026, 2, 1), TODAY, 1
@@ -79,7 +79,7 @@ def test_person_matches_ignoring_case_and_spaces(env, ddb):
         [_by("2026-11-10", 1, "dana@x.com"), reading("2026-11-11", 2)],
     )
     assert _lines(kit, address=" Dana@X.com ")[1:] == [
-        texts.per_day_line(date(2026, 11, 10), 1, [("dana@x.com", 1)]),
+        *texts.per_day_lines(date(2026, 11, 10), 1, [("dana@x.com", 1)]),
     ]
 
 
@@ -100,11 +100,11 @@ def test_removed_delegate_with_readings_is_known(env, ddb):
     kit = Kit(today=TODAY)
     kit.meter(kit.apartment(), "W-1", "water", [_by("2026-11-10", 1, "gone@x.com")])
     assert _lines(kit, address="gone@x.com")[1:] == [
-        texts.per_day_line(date(2026, 11, 10), 1, [("gone@x.com", 1)]),
+        *texts.per_day_lines(date(2026, 11, 10), 1, [("gone@x.com", 1)]),
     ]
 
 
-def test_a_delegate_sees_only_their_own_and_the_owners_readings(env, ddb):
+def test_a_delegate_sees_everyone_in_the_account(env, ddb):
     kit = Kit(today=TODAY, user=User(email="dana@x.com", account=ACCOUNT, role=DELEGATE))
     kit.meter(
         kit.apartment(),
@@ -113,22 +113,21 @@ def test_a_delegate_sees_only_their_own_and_the_owners_readings(env, ddb):
         [
             _by("2026-11-10", 1, "dana@x.com", hour="09"),
             _by("2026-11-10", 2, "eli@x.com", hour="10"),
-            _by("2026-11-11", 3, "eli@x.com"),
             reading("2026-11-10", 4),
         ],
     )
     assert _lines(kit)[1:] == [
-        texts.per_day_line(date(2026, 11, 10), 2, [("dana@x.com", 1), (ACCOUNT, 1)]),
-    ]
-    assert _lines(kit, address=ACCOUNT)[1:] == [
-        texts.per_day_line(date(2026, 11, 10), 1, [(ACCOUNT, 1)]),
+        *texts.per_day_lines(
+            date(2026, 11, 10), 3, [("dana@x.com", 1), ("eli@x.com", 1), (ACCOUNT, 1)]
+        ),
     ]
 
 
-def test_a_delegate_naming_another_delegate_is_refused(env, ddb):
+def test_a_delegate_names_another_delegate(env, ddb):
     kit = Kit(today=TODAY, user=User(email="dana@x.com", account=ACCOUNT, role=DELEGATE))
-    kit.meter(kit.apartment(), "W-1", "water", [_by("2026-11-11", 3, "eli@x.com")])
-    assert _ask(kit, address="eli@x.com") == texts.per_day_delegate_limit()
+    kit.store.access_put_if_absent("eli@x.com", ACCOUNT, DELEGATE)
+    kit.apartment()
+    assert _lines(kit, address="eli@x.com")[1:] == [texts.NO_READINGS_IN_PERIOD]
 
 
 def test_the_owner_sees_every_delegate(env, ddb):
@@ -140,7 +139,7 @@ def test_the_owner_sees_every_delegate(env, ddb):
         [_by("2026-11-10", 1, "dana@x.com", hour="09"), _by("2026-11-10", 2, "eli@x.com")],
     )
     assert _lines(kit)[1:] == [
-        texts.per_day_line(date(2026, 11, 10), 2, [("dana@x.com", 1), ("eli@x.com", 1)]),
+        *texts.per_day_lines(date(2026, 11, 10), 2, [("dana@x.com", 1), ("eli@x.com", 1)]),
     ]
 
 
@@ -161,7 +160,7 @@ def test_a_place_keeps_only_its_apartments(env, ddb):
     kit.meter(kit.apartment("עורף"), "W-1", "water", [reading("2026-11-10", 1)])
     kit.meter(kit.apartment("קדמית"), "W-2", "water", [reading("2026-11-11", 1)])
     assert _lines(kit, name="קדמית")[1:] == [
-        texts.per_day_line(date(2026, 11, 11), 1, [(ACCOUNT, 1)]),
+        *texts.per_day_lines(date(2026, 11, 11), 1, [(ACCOUNT, 1)]),
     ]
 
 
