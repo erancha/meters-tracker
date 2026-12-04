@@ -62,6 +62,9 @@ docs/development.md explains the cost.
   owner's story against the deployed api Lambda; resets that account first; billed.
 - `tools/reset-account.sh <email> [--yes]` — deletes the account's rows and photos in the stack;
   without `--yes` it only prints the counts.
+- `tools/clone-account.sh <source> <target> [--yes]` — backs the stack up, resets the target and
+  copies the source's places, meters, readings and photos into it, with a chat of only each
+  reading's photo and link card; refuses a source with bills, tariffs or waiting cards.
 - `tools/backup-restore.sh backup [folder] | restore <folder> | --cron [dir]` — copies the
   stack's rows and files to `backups/` and back; a restore asks for the stack name.
 - `tools/backup-report.sh <folder> [--out <file>]` — writes a backup folder's rows as one Markdown
