@@ -1,16 +1,23 @@
 """Meter photo flow: a photo becomes a proposed reading, and a confirmed one becomes a saved
 reading of a known meter. An electricity meter's serial is the label handwritten beside it, since
 the number printed on one is often the model number rather than a unique serial number; a water
-meter's is the serial printed on it. A photo of no known meter family and no serial is read
+meter's is one of the numbers on it, which the model lists: the one a meter of the account holds,
+else the one whose length the account's live meters of the same model share, else the one the
+owner picks. A photo of no known meter family and no serial is read
 again as a previous statement, and one that is a statement is handed to the tariffs flow, dated
-like a reading. A water serial one character off exactly one live meter is taken as that
-meter's, and any other unknown serial is handed to the link flow. The value, date and serial take
-a typed edit on every step. A value that is the meter's own serial is no reading, so the card
+like a reading. A water serial one character off exactly one live meter asks whether the photo is
+that meter's, and any other unknown serial is handed to the link flow, marked uncertain when its
+length differs from every live meter of the model the photo names. The value, date and serial
+take a typed edit on every step. A value that is the meter's own serial is no reading, so the card
 asks for the reading; one that is far above what the meter's history makes plausible is
 questioned before it is saved.
 
-Steps: unreadable -> reading -> one of duplicate, lower_reading, above_next, jump, suggest_bill
--> saved.
+Steps: serial_choice -> near_serial -> unreadable -> reading -> one of duplicate, lower_reading,
+above_next, jump, suggest_bill -> saved.
+- serial_choice: asked when several listed numbers are left, likeliest first; a meter linked
+  meanwhile gives the question another pick (settle_serial).
+- near_serial: near_match takes the known meter's serial, keeping the one read as read_serial so
+  the saved reading records the misread; near_new keeps the serial read, for the link flow.
 - A reading dated on or before a billed meter's billing start is late: the dates up to that start
   are billed already, so it is saved at once as history no bill counts, and its reply names the
   bill that covers its date. On a day the meter already has a reading it is not saved: that
@@ -66,6 +73,7 @@ from common.flows import (
     FAILURE_FIELDS,
     POSITIONS,
     READING,
+    SERIAL_CHOICE,
     CardGone,
     Reply,
     add_failed_photos,
@@ -181,12 +189,22 @@ STEPS = {
         ),
         lambda d: ["bill", "later"],
     ),
+    "near_serial": (
+        lambda d: texts.near_serial(d["meter_type"], d["serial"], d["near_serial"]),
+        lambda d: link_meter.NEAR_OPTIONS,
+    ),
+    SERIAL_CHOICE: (lambda d: texts.serial_choice(), lambda d: list(_serial_options(d))),
 }
+
+
+def _serial_options(d) -> dict[str, str]:
+    """Option id -> the listed number its button picks as the serial."""
+    return {f"serial_{i}": serial for i, serial in enumerate(d["serial_options"])}
 
 
 # The answer each question card expects, which the browser shows as its primary button; a card
 # not listed offers confirm, or options with no usual answer.
-DEFAULTS = {"lower_reading": "misread", "suggest_bill": "bill"}
+DEFAULTS = {"lower_reading": "misread", "suggest_bill": "bill", SERIAL_CHOICE: "serial_0"}
 
 
 def card(item) -> dict:
@@ -194,9 +212,17 @@ def card(item) -> dict:
     text, options = STEPS[step]
     default = reading_default(data) if step == "reading" else DEFAULTS.get(step)
     about = f"reading|{reading_id(data['serial'], data['other'])}" if step in OTHER_STEPS else None
-    # Only the suggestion asks a yes-or-no question whose yes is one button.
-    yes = "bill" if step == "suggest_bill" else None
-    return make_card(item, step, text(data), options(data), default=default, about=about, yes=yes)
+    # The suggestion and the near-serial question ask yes-or-no questions whose yes is one button.
+    yes = {"suggest_bill": "bill", "near_serial": "near_match"}.get(step)
+    labels = _serial_options(data) if step == SERIAL_CHOICE else None
+    if step == "near_serial":
+        labels = {
+            "near_match": texts.meter_name(data["meter_type"], data["near_serial"]),
+            "near_new": texts.new_meter(data["serial"]),
+        }
+    return make_card(
+        item, step, text(data), options(data), labels, default=default, about=about, yes=yes
+    )
 
 
 def form(item) -> dict:
@@ -215,7 +241,10 @@ def form(item) -> dict:
 
 
 def default_field(item) -> str:
-    """The serial on an unreadable card that lacks one, else the reading."""
+    """The serial on an unreadable card that lacks one and on the question which listed number is
+    the serial, else the reading."""
+    if item["step"] == SERIAL_CHOICE:
+        return "serial"
     return "serial" if item["step"] == "unreadable" and _no_serial(item["data"]) else "value"
 
 
@@ -230,7 +259,7 @@ def refresh(engine, user, item):
     if data["serial"] is None:
         return
     meter = known_meter(engine, user, data)
-    if item["step"] == "unreadable":
+    if item["step"] in ("unreadable", "near_serial"):
         return
     if meter is None:
         link_meter.take_over(engine, user, item)
@@ -281,13 +310,31 @@ def start(
     if statement is not None:
         return tariffs.from_statement(engine, user, item, statement, reading_date, date_is_sent_day)
     _set_read(item, result, reading_date, date_is_sent_day)
+    data = item["data"]
+    asking = _choose_serial(engine, user, data)
     if reopen is not None:
-        _log_read(result, item["data"])
+        _log_read(result, data, None)
         return _reopened(engine, user, item, reopen)
     _absorb_superseded(engine, user, item)
-    matched = _match_near_serial(engine, user, item["data"])
-    _log_read(result, item["data"])
-    return [*matched, *route(engine, user, item)]
+    if asking:
+        _log_read(result, data, None)
+        data["serial_options"] = asking
+        return ask(engine, user, item, SERIAL_CHOICE, card)
+    near, replies = _after_serial(engine, user, item)
+    _log_read(result, data, near)
+    return replies
+
+
+def _after_serial(engine, user, item) -> tuple[str | None, list[Reply]]:
+    """Routes a photo whose serial the model's read settled: the near serial it is asked about,
+    if any, and the replies."""
+    data = item["data"]
+    _doubt_unusual_length(engine, user, data)
+    near = _near_serial(engine, user, data)
+    if near is not None:
+        data["near_serial"] = near
+        return near, ask(engine, user, item, "near_serial", card)
+    return None, route(engine, user, item)
 
 
 def typed(engine, user, serial, value) -> list[Reply]:
@@ -307,6 +354,7 @@ def typed(engine, user, serial, value) -> list[Reply]:
         "serial_uncertain": False,
         "candidates": [],
         "handwritten_label": None,
+        "meter_model": None,
         "reading_date": engine.clock().isoformat(),
         "date_is_sent_day": False,
         "value": value,
@@ -318,19 +366,20 @@ def typed(engine, user, serial, value) -> list[Reply]:
     return route(engine, user, new_item(engine.stamp(), KIND, AWAITING, None, data))
 
 
-def _log_read(result: MeterReadingResult, data):
+def _log_read(result: MeterReadingResult, data, near: str | None):
     """One JSON line with "event": "meter_read" per photo read as a meter: what the model read,
-    with its doubt flags, and the known serial a near-miss match took instead, else null."""
-    matched = data["serial"] if data["serial"] != meter_identity(result)["serial"] else None
+    with its doubt flags, the serial picked among the numbers it listed (null while the owner is
+    asked which), and the known serial one character off it that the owner is asked about, else
+    null."""
     line = {
         "event": "meter_read",
         "meter_type": result.meter_type,
-        "serial": result.serial,
-        "serial_unreadable": result.serial_unreadable,
-        "serial_uncertain": result.serial_uncertain,
+        "serials": [s.model_dump() for s in result.serials],
+        "serial": data["serial"],
         "candidates": [c.model_dump(exclude={"note"}) for c in result.candidates],
         "handwritten_label": result.handwritten_label,
-        "matched_serial": matched,
+        "meter_model": result.meter_model,
+        "near_serial": near,
     }
     logger.info(json.dumps(line))
 
@@ -343,7 +392,7 @@ def _read(
     if kind == STATEMENT:
         return None, engine.model.read_statement(image, media_type)
     result = engine.model.read_meter(image, media_type)
-    if kind is None and result.meter_type == "unknown" and result.serial is None:
+    if kind is None and result.meter_type == "unknown" and not result.serials:
         statement = engine.model.read_statement(image, media_type)
         if statement.is_statement:
             return None, statement
@@ -363,28 +412,103 @@ def _reopened(engine, user, item, reopen: Reopen) -> list[Reply]:
     return route(engine, user, item)
 
 
-def _match_near_serial(engine, user, data) -> list[Reply]:
-    """Takes a read serial that names no meter as the one live meter of its type whose serial
-    differs from it in a single character, since a misread digit is the model's usual serial
-    error. The read serial is kept as read_serial, as a typed correction keeps it, so the saved
-    reading records the misread. Only the model's read of a printed serial is matched: a typed
-    serial stands, and labels a character apart name different apartments."""
-    read = data["serial"]
-    if data["meter_type"] == "electricity":
-        return []
-    if _no_serial(data) or engine.store.meter(user.account, read) is not None:
-        return []
+def _near_serial(engine, user, data) -> str | None:
+    """The one live meter of the photo's type whose serial differs from a read serial that names
+    no meter in a single character, since a misread digit is the model's usual serial error; None
+    when there is no such meter or more than one. The owner is asked whether the photo is that
+    meter's, since a serial a digit away can as well be another meter. Only the model's read of a
+    printed serial is compared: a typed serial stands, and labels a character apart name
+    different apartments."""
+    if data["meter_type"] == "electricity" or _new_serial(engine, user, data) is None:
+        return None
     near = [
         m["serial"]
-        for m in engine.store.meters(user.account)
-        if m["retired_at"] is None
-        and m["type"] == data["meter_type"]
-        and _one_character_apart(m["serial"], read)
+        for m in _live_meters(engine, user, data["meter_type"])
+        if _one_character_apart(m["serial"], data["serial"])
     ]
-    if len(near) != 1:
+    return near[0] if len(near) == 1 else None
+
+
+def _choose_serial(engine, user, data) -> list[str]:
+    """Picks the serial among the several numbers the model listed on a water photo: the one a
+    meter of the account holds, else the one whose length the live meters of the photo's model
+    share. Returns the numbers still in question when more than one is left, likeliest first, for
+    the owner to choose: those whose every digit is certain, then in the model's order, nearest
+    the counter first. Nothing when one was picked or the model listed fewer than two."""
+    listed = sorted(data["serials"], key=lambda s: s["uncertain"])
+    if data["meter_type"] == "electricity" or len(listed) < 2:
         return []
-    data.update(read_serial=read, serial=near[0], serial_uncertain=False)
-    return [Reply(texts.serial_matched(read, data["serial"]))]
+    known = [s for s in listed if known_meter(engine, user, {"serial": s["serial"]}) is not None]
+    left = known or listed
+    if not known:
+        lengths = _model_lengths(engine, user, data)
+        left = [s for s in listed if len(s["serial"]) in lengths] or listed
+    if len(left) > 1:
+        return [s["serial"] for s in left]
+    [chosen] = left
+    data.update(
+        serial=chosen["serial"], serial_unreadable=False, serial_uncertain=chosen["uncertain"]
+    )
+    return []
+
+
+def settle_serial(engine, user, item) -> list[Reply]:
+    """Picks the serial of a photo still asking which listed number is its serial, when a meter
+    linked since then settles it, and routes the photo on; nothing when the question stands."""
+    if _choose_serial(engine, user, item["data"]):
+        return []
+    _, replies = _after_serial(engine, user, item)
+    return replies
+
+
+def _model_lengths(engine, user, data) -> set[int]:
+    """The serial lengths of the account's live meters of the model the photo names; none when it
+    names no model. A meter row whose model is null or absent has none."""
+    model = data["meter_model"]
+    if model is None:
+        return set()
+    return {
+        len(m["serial"])
+        for m in _live_meters(engine, user, data["meter_type"])
+        if _same_model(m.get("meter_model"), model)
+    }
+
+
+def _doubt_unusual_length(engine, user, data):
+    """Marks a read serial that names no meter uncertain when the account has live meters of the
+    model the photo names and none of them has its length: the serials of one meter model share a
+    length, so another length is likely a digit misread, added or dropped."""
+    serial = _new_serial(engine, user, data)
+    if data["meter_type"] == "electricity" or serial is None:
+        return
+    lengths = _model_lengths(engine, user, data)
+    if lengths and len(serial) not in lengths:
+        data["serial_uncertain"] = True
+
+
+def _new_serial(engine, user, data) -> str | None:
+    """The serial the model read when it names no meter, else None."""
+    if _no_serial(data) or engine.store.meter(user.account, data["serial"]) is not None:
+        return None
+    return data["serial"]
+
+
+def _live_meters(engine, user, meter_type) -> list[dict]:
+    return [
+        m
+        for m in engine.store.meters(user.account)
+        if m["retired_at"] is None and m["type"] == meter_type
+    ]
+
+
+def _same_model(a: str | None, b: str) -> bool:
+    """Compares models as printed, ignoring case, spaces and punctuation ("ARAD M20", "Arad
+    M-20")."""
+    return a is not None and _model_key(a) == _model_key(b)
+
+
+def _model_key(model: str) -> str:
+    return "".join(ch for ch in model.casefold() if ch.isalnum())
 
 
 def _one_character_apart(a: str, b: str) -> bool:
@@ -394,10 +518,17 @@ def _one_character_apart(a: str, b: str) -> bool:
 def meter_identity(result: MeterReadingResult) -> dict:
     """The serial fields a photo identifies its meter by. An electricity photo goes by its
     handwritten label, stored as a typed serial is, and is unreadable when it has none; the
-    printed number plays no part. Any other photo goes by the serial the model read, with its
-    doubt flags."""
+    printed number plays no part. Any other photo goes by the one number the model listed, with
+    its doubt; with none its serial is unreadable, and with several it is None until
+    _choose_serial picks one."""
     if result.meter_type != "electricity":
-        return result.model_dump(include={"serial", "serial_unreadable", "serial_uncertain"})
+        listed = result.serials
+        one = listed[0] if len(listed) == 1 else None
+        return {
+            "serial": None if one is None else one.serial,
+            "serial_unreadable": not listed,
+            "serial_uncertain": one is not None and one.uncertain,
+        }
     label = result.handwritten_label
     return {
         "serial": None if label is None else normalize_serial(label),
@@ -430,11 +561,10 @@ def ask_retake(engine, user, item) -> list[Reply]:
     replaces."""
     nothing_read = MeterReadingResult(
         meter_type="unknown",
-        serial=None,
-        serial_unreadable=True,
-        serial_uncertain=False,
+        serials=[],
         candidates=[],
         handwritten_label=None,
+        meter_model=None,
     )
     _set_read(item, nothing_read, engine.clock().isoformat(), True)
     return _ask_unreadable(engine, user, item, texts.UNREADABLE_PHOTO)
@@ -557,6 +687,17 @@ def answer(engine, user, item, action) -> list[Reply]:
         return drop(engine, user, item, [Reply(texts.discarded())])
     if key == "edit":
         return apply_edits(engine, user, item, intent.operations)
+    if step == SERIAL_CHOICE and key in _serial_options(data):
+        chosen = _serial_options(data)[key]
+        [listed] = [s for s in data["serials"] if s["serial"] == chosen]
+        data.update(serial=chosen, serial_unreadable=False, serial_uncertain=listed["uncertain"])
+        _, replies = _after_serial(engine, user, item)
+        return replies
+    if step == "near_serial" and key == "near_match":
+        data.update(read_serial=data["serial"], serial=data["near_serial"], serial_uncertain=False)
+        return route(engine, user, item)
+    if step == "near_serial" and key == "near_new":
+        return route(engine, user, item)
     if step == "reading" and key in POSITIONS:
         choose_position(data, key)
         return _check(engine, user, item)

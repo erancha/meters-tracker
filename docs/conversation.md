@@ -13,11 +13,11 @@ checks, values and lifecycles those flows apply are in [Domain rules](domain-rul
 
 ## A meter photo
 
-Each photo is its own turn. The model returns the meter type, the serial with whether any of its
-digits is uncertain, every counter value it sees to one decimal with its position on the display
-(`top` and `bottom` on a two-number electricity display, `single` on a water counter), whether
-any digit is unreadable (a tenths digit that cannot be read leaves the value whole and marks it
-so), and the label the owner
+Each photo is its own turn. The model returns the meter type, every number on the meter that may be
+its serial, each with whether any of its digits is uncertain, the meter's printed model, every
+counter value it sees to one decimal with its position on the display (`top` and `bottom` on a
+two-number electricity display, `single` on a water counter), whether any digit is unreadable (a
+tenths digit that cannot be read leaves the value whole and marks it so), and the label the owner
 added beside the meter as written (handwritten text first, else a sticker or text typed onto the
 photo, never the maker's brand or markings), read in the direction it is written (often
 sideways), or none when it cannot be read; owners write the apartment's name there, and on an
@@ -48,31 +48,41 @@ would otherwise be saved as today's reading.
   reading leaves the choice unsaved. The position of the first saved reading chosen from two
   numbers becomes the meter's display choice, and later photos propose that position's number
   directly.
-- **Near-miss serial.** A read water serial that names no meter but differs in one character
-  from the serial of exactly one live water meter is taken as that meter's, with a reply naming
-  both serials; a misread digit is the model's usual serial error. The saved reading counts the
-  photo as misread, as a typed serial correction does. Only the model's read is matched, never a
-  typed serial, and never an electricity label: labels a character apart name different
+- **Several serials.** A water meter can carry more than one number (one printed on its dial,
+  one engraved on its ring), so the model lists them all and the app picks: the one a meter of
+  the account holds, else the only one whose length the account's live meters of the same model
+  share. When more than one is left, such as on the first meter of a model, a card asks "איזה
+  מספר הוא המספר הסידורי?" with a button per number, likeliest first as its default: the numbers
+  the model is sure of, then in its order, nearest the counter first. A typed serial answers it
+  too, and linking a meter gives each waiting question another pick by the new meter's length.
+- **Near-miss serial.** A read water serial that names no meter but differs in one digit from
+  the serial of exactly one live water meter of the same length asks "האם זה מונה מים …?", since a
+  misread digit is the model's usual serial error and a serial a digit away can as well be another
+  meter. Choosing the known meter reads the photo as its reading, and the saved reading counts
+  the photo as misread, as a typed serial correction does; choosing a new meter goes on to link
+  the serial read, and a typed serial answers as on any card. Only the model's read is compared,
+  never a typed serial, and never an electricity label: labels a character apart name different
   apartments.
 - **Unknown serial.** A link flow (`src/common/flows/link_meter.py`) asks for the property and then
-  the apartment, existing or new by name. A serial read with an uncertain digit is named as
-  uncertain on the property question, and a typed serial settles the doubt. An answer naming
-  both ("לאונר 18, דירה קדמית") skips the apartment question; a property or apartment name typed
-  on a later question corrects the one given, and the flow resumes from the corrected name. A new
-  apartment also asks every how many months the owner usually bills it, its hint
-  ([Bill lifecycle](domain-rules.md#bill-lifecycle)): buttons for one to three months with
+  the apartment, existing or new by name. A serial is named as uncertain on the property question
+  when the model was unsure of a digit, or when the account has live meters of the model the photo
+  names (such as "ARAD M20", compared ignoring case, spaces and punctuation) and none has the
+  serial's length, since one meter model's serials share a length. A typed serial settles the doubt.
+  An answer naming both ("לאונר 18, דירה קדמית") skips the apartment question; a property or
+  apartment name typed on a later question corrects the one given, and the flow resumes from the
+  corrected name. A new apartment also asks every how many months the owner usually bills it, its
+  hint ([Bill lifecycle](domain-rules.md#bill-lifecycle)): buttons for one to three months with
   `default_hint_months` marked, or a typed number. The questions offer the existing names as
   buttons, leaving out an apartment that already has a live meter of the photo's type, since
-  choosing it replaces that meter and is done by typing its name; the apartment question also
-  offers the handwritten label as a new apartment's name, highlighted, unless it already names
-  one of the property's apartments. A typed name that is not an existing one but is a prefix of one, or
-  within two single-letter edits of one, asks whether that name was meant; a name chosen as new, by
-  that question or by the label's button, is not asked about. The final card shows everything
-  that will be created; on confirmation the property and apartment are created as needed, the
-  meter is saved, and its reading becomes the meter's billing start. A live meter of the same type
-  in that apartment is retired, dated the new reading's date; it keeps its own readings and its
-  billing start, so its last unbilled stretch is billed with the apartment's next bill, as a line
-  beside its successor's.
+  choosing it replaces that meter and is done by typing its name; the apartment question also offers
+  the handwritten label as a new apartment's name, highlighted, unless it already names one of the
+  property's apartments. A typed name that is not an existing one but is a prefix of one, or within
+  two single-letter edits of one, asks whether that name was meant; a name chosen as new, by that
+  question or by the label's button, is not asked about. The final card shows everything that will
+  be created; on confirmation the property and apartment are created as needed, the meter is saved,
+  and its reading becomes the meter's billing start. A live meter of the same type in that apartment
+  is retired, dated the new reading's date; it keeps its own readings and its billing start, so its
+  last unbilled stretch is billed with the apartment's next bill, as a line beside its successor's.
   When another photo of the same serial was linked while this one waited, it shows next as an
   ordinary reading card for that meter.
 - **Known serial.** The card proposes the reading; the user confirms, picks the other number,

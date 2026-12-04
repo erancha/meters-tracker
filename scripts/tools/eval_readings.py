@@ -1,6 +1,6 @@
 """Runs every photo the deployed model failed on through the model named by LLM_MODEL and scores
-it against the reading the user ended up saving. The logic behind scripts/tools/eval-readings.sh, which
-passes the app stack's name; the tables and the files bucket are resolved from that stack.
+it against the reading the user ended up saving. The logic behind scripts/tools/eval-readings.sh,
+which passes the app stack's name; the tables and the files bucket are resolved from that stack.
 
 - score: one result against the saved serial and value
 - evaluate: yields one row per failed photo as soon as the model answers, with its wall-clock
@@ -33,10 +33,16 @@ from common.store import Store
 
 
 def score(expected_serial: str, expected_value: int, result: MeterReadingResult) -> dict:
+    """The serial is right when it is among the numbers the model lists, since the flow picks
+    among them; an electricity photo's is its handwritten label."""
     values = [c.value for c in result.candidates if readable(c.model_dump())]
-    read = meter_identity(result)
+    if result.meter_type == "electricity":
+        read = meter_identity(result)
+        serials = [] if read["serial_unreadable"] else [read["serial"]]
+    else:
+        serials = [s.serial for s in result.serials]
     return {
-        "serial_ok": not read["serial_unreadable"] and read["serial"] == expected_serial,
+        "serial_ok": expected_serial in serials,
         "value_ok": expected_value in values,
         "unreadable": not values,
     }

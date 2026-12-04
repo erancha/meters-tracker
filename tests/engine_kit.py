@@ -19,6 +19,7 @@ from common.model import (
     MeterReadingResult,
     Operation,
     RecordsQuery,
+    SerialCandidate,
     StatementResult,
 )
 from common.notify import Mailer
@@ -50,11 +51,10 @@ def electricity(top=392691, bottom=392693, label="E-392"):
     None is a photo on which the model found none."""
     return MeterReadingResult(
         meter_type="electricity",
-        serial=MODEL_NUMBER,
-        serial_unreadable=False,
-        serial_uncertain=False,
+        serials=[SerialCandidate(serial=MODEL_NUMBER, uncertain=False)],
         candidates=[candidate(top, "top", "kWh"), candidate(bottom, "bottom", "kWh")],
         handwritten_label=label,
+        meter_model=None,
     )
 
 
@@ -65,24 +65,27 @@ def water(
     label=None,
     serial_uncertain=False,
     uncertain=False,
+    meter_model=None,
+    serials=None,
 ):
+    """serials lists every number the model offers as the serial, as (number, uncertain) pairs,
+    in place of the one serial."""
+    listed = [(serial, serial_uncertain)] if serials is None else serials
     return MeterReadingResult(
         meter_type="water",
-        serial=serial,
-        serial_unreadable=False,
-        serial_uncertain=serial_uncertain,
+        serials=[SerialCandidate(serial=s, uncertain=u) for s, u in listed if s is not None],
         candidates=[candidate(value, "single", "m3", unreadable, uncertain)],
         handwritten_label=label,
+        meter_model=meter_model,
     )
 
 
 UNKNOWN = MeterReadingResult(
     meter_type="unknown",
-    serial=None,
-    serial_unreadable=False,
-    serial_uncertain=False,
+    serials=[],
     candidates=[],
     handwritten_label=None,
+    meter_model=None,
 )
 
 
@@ -187,7 +190,16 @@ class Kit:
         amounts = {"electricity": None, "water": None} if prepaid is None else prepaid
         return self.store.put_apartment(self.account, prop["id"], name, hint, amounts)
 
-    def meter(self, apartment, serial, meter_type, readings, display_choice=None, retired_at=None):
+    def meter(
+        self,
+        apartment,
+        serial,
+        meter_type,
+        readings,
+        display_choice=None,
+        retired_at=None,
+        meter_model=None,
+    ):
         self.store.put_meter(
             self.account,
             {
@@ -196,6 +208,7 @@ class Kit:
                 "type": meter_type,
                 "display_choice": display_choice,
                 "label_hint": None,
+                "meter_model": meter_model,
                 "retired_at": retired_at,
                 "billed_to": None,
             },

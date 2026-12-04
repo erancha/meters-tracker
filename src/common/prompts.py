@@ -32,9 +32,13 @@ unreadable_digits. A digit caught between two numbers reads as the lower one, si
 not finished its step; when it is caught between 9 and 0 and the digit to its left does not
 settle it, set unreadable_digits.
 
-Return the serial number printed on the meter, and set serial_unreadable when it cannot be read.
-When it can be read but a digit of it is not certain, such as a 6 that may be an 8, return your
-best reading of every digit and set serial_uncertain.
+Return in serials every number on the meter that may be its serial: a meter can carry more than
+one, printed, stamped or engraved, and you need not choose. List them nearest to the counter
+first. Leave out the counter value, the units, ratings and years. Return an empty list when no
+such number can be read. For each, return your best reading of every digit, and set uncertain
+when a digit of it is not certain, such as a 6 that may be an 8.
+Return as meter_model the maker and model printed on the meter's face, exactly as printed (such
+as "ARAD M20"); leave it null when no model is printed or it cannot be read.
 Return every candidate counter value with its position, and a note for anything doubtful. Use
 meter_type "unknown" when the family is not clear.
 

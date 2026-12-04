@@ -14,12 +14,12 @@ one first asks which was meant (property_near, apartment_near). The summary card
 shows its hint and the configured monthly prepaid amounts, each of which a typed value changes.
 Nothing is written until the final confirm, or a number pressed on a two-number display; then
 the property and apartment are created as needed, the meter and its first reading are saved,
-and a live meter of the same type in the apartment is retired as replaced on the reading's
-date. A serial that another photo linked or a correction made known while this item
-waited, or that a meter held before a correction renamed it, sends the item back to the meter
-photo flow as an ordinary reading of that meter: at its next answer, and for a correction by the
-same person as soon as it is saved. The names typed for a saved property or apartment follow that
-record when a correction renames it.
+and a live meter of the same type in the apartment is retired as replaced on the reading's date;
+each photo still asking which listed number is its serial then gets another pick. A serial that
+another photo linked or a correction made known while this item waited, or that a meter held before
+a correction renamed it, sends the item back to the meter photo flow as an ordinary reading of that
+meter: at its next answer, and for a correction by the same person as soon as it is saved. The names
+typed for a saved property or apartment follow that record when a correction renames it.
 """
 
 from common import texts
@@ -28,6 +28,8 @@ from common.dates import parse_iso
 from common.fields import PREPAID_FIELDS, prepaid_amount
 from common.flows import (
     POSITIONS,
+    READING_KINDS,
+    SERIAL_CHOICE,
     Reply,
     apply_edits,
     ask,
@@ -431,6 +433,7 @@ def _link(engine, user, item) -> list[Reply]:
         "type": data["meter_type"],
         "display_choice": display_choice(data),
         "label_hint": data["handwritten_label"],
+        "meter_model": data["meter_model"],
         "retired_at": None,
         "billed_to": None,
         "replaces": data["replaced_serial"],
@@ -440,4 +443,15 @@ def _link(engine, user, item) -> list[Reply]:
     reading = save_reading(engine, user, item, apartment)
     if data["replaced_serial"] is not None:
         engine.store.update_meter(account, data["replaced_serial"], retired_at=data["reading_date"])
-    return drop(engine, user, item, [summary(engine, user, meter, reading)], state="saved")
+    saved = drop(engine, user, item, [summary(engine, user, meter, reading)], state="saved")
+    return [*saved, *_settle_serial_questions(engine, user)]
+
+
+def _settle_serial_questions(engine, user) -> list[Reply]:
+    """Gives each photo still asking which listed number is its serial another pick, since the
+    meter just linked may settle it by its model's serial length."""
+    replies = []
+    for waiting in engine.store.pending(user.email):
+        if waiting["kind"] in READING_KINDS and waiting["step"] == SERIAL_CHOICE:
+            replies.extend(engine.flow(waiting).settle_serial(engine, user, waiting))
+    return replies

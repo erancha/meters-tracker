@@ -353,11 +353,10 @@ def test_a_serial_corrected_back_returns_to_the_known_meter(env, ddb):
 def _unreadable_serial(value):
     return MeterReadingResult(
         meter_type="electricity",
-        serial=None,
-        serial_unreadable=True,
-        serial_uncertain=False,
+        serials=[],
         candidates=[candidate(value, "top", "kWh")],
         handwritten_label=None,
+        meter_model=None,
     )
 
 

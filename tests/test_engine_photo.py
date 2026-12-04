@@ -74,11 +74,10 @@ def test_not_a_meter_leaves_no_pending(env, ddb):
     kit = Kit()
     not_a_meter = MeterReadingResult(
         meter_type="unknown",
-        serial=None,
-        serial_unreadable=False,
-        serial_uncertain=False,
+        serials=[],
         candidates=[],
         handwritten_label=None,
+        meter_model=None,
     )
     result = kit.send_photo(not_a_meter)
     assert [r.text for r in result.replies] == [texts.not_a_meter()]
@@ -540,11 +539,10 @@ def test_typed_serial_on_unreadable_card_moves_the_photo_to_that_serial(env, ddb
     kit = Kit([edit("serial", "2721058")])
     unreadable_serial = MeterReadingResult(
         meter_type="electricity",
-        serial=None,
-        serial_unreadable=True,
-        serial_uncertain=False,
+        serials=[],
         candidates=[candidate(392691, "top", "kWh")],
         handwritten_label=None,
+        meter_model=None,
     )
     result = kit.send_photo(unreadable_serial)
     assert result.snapshot.card["kind"] == "unreadable"
@@ -625,17 +623,54 @@ def test_the_read_log_line_carries_the_handwritten_label(env, ddb, caplog):
     with caplog.at_level(logging.INFO, logger="common.flows.meter_photo"):
         kit.send_photo(electricity(label="כניסה מזרח"))
     [line] = [json.loads(r.message) for r in caplog.records if '"meter_read"' in r.message]
-    assert (line["serial"], line["handwritten_label"]) == (MODEL_NUMBER, "כניסה מזרח")
+    assert line["serials"] == [{"serial": MODEL_NUMBER, "uncertain": False}]
+    assert (line["serial"], line["handwritten_label"]) == ("כניסה_מזרח", "כניסה מזרח")
 
 
-def test_a_serial_one_digit_off_a_live_meter_reads_as_that_meter(env, ddb):
-    kit = Kit()
+def _near_question(kit, serial="W-1256", serial_uncertain=False):
+    """Sends a photo whose serial is one digit off the seeded W-1250 and returns its card."""
     _water_apartment(kit, [reading("2026-10-01", 1000)])
-    result = kit.send_photo(water(1250, serial="W-1256"))
-    assert result.replies[0].text == texts.serial_matched("W-1256", "W-1250")
-    assert result.replies[-1].card["kind"] == "reading"
+    return kit.send_photo(
+        water(1250, serial=serial, serial_uncertain=serial_uncertain)
+    ).snapshot.card
+
+
+def test_a_serial_one_digit_off_a_live_meter_asks_whether_it_is_that_meter(env, ddb):
+    kit = Kit()
+    card = _near_question(kit)
+    assert card["kind"] == "near_serial"
+    assert options(card) == ["near_match", "near_new"]
+    title, lines = texts.near_serial("water", "W-1256", "W-1250")
+    assert card_text(card).startswith("\n".join([title, *lines]))
+    [item] = kit.store.pending(USER.email)
+    assert item["data"]["serial"] == "W-1256"
+    assert [r["value"] for r in kit.readings("W-1250")] == [1000]
+
+
+def test_choosing_the_known_meter_reads_the_photo_as_that_meter_and_records_the_misread(env, ddb):
+    kit = Kit()
+    _near_question(kit)
+    assert kit.choose("near_match").snapshot.card["kind"] == "reading"
     kit.choose("confirm")
-    assert [r["value"] for r in kit.readings("W-1250")] == [1000, 1250]
+    saved = kit.readings("W-1250")[-1]
+    assert saved["value"] == 1250
+    assert saved["failed_photos"] == [saved["image_key"]]
+
+
+def test_choosing_a_new_meter_keeps_the_serial_read_and_links_it(env, ddb):
+    kit = Kit()
+    _near_question(kit)
+    assert kit.choose("near_new").snapshot.card["kind"] == "property"
+    [item] = kit.store.pending(USER.email)
+    assert item["data"]["serial"] == "W-1256"
+
+
+def test_choosing_the_known_meter_drops_the_serial_doubt(env, ddb):
+    kit = Kit()
+    _near_question(kit, serial_uncertain=True)
+    kit.choose("near_match")
+    [item] = kit.store.pending(USER.email)
+    assert (item["data"]["serial"], item["data"]["serial_uncertain"]) == ("W-1250", False)
 
 
 @pytest.mark.parametrize("serial", ["W-1266", "W-12560", "W-125"])
@@ -643,7 +678,7 @@ def test_a_serial_further_off_is_a_new_meter(env, ddb, serial):
     kit = Kit()
     _water_apartment(kit, [reading("2026-10-01", 1000)])
     result = kit.send_photo(water(1250, serial=serial))
-    assert result.replies[-1].card["kind"] != "reading"
+    assert result.replies[-1].card["kind"] == "property"
     [item] = kit.store.pending(USER.email)
     assert item["data"]["serial"] == serial
 
@@ -676,15 +711,6 @@ def test_a_serial_one_digit_off_a_meter_of_another_type_is_not_matched(env, ddb)
     assert item["data"]["serial"] == "E-393"
 
 
-def test_a_serial_matched_one_digit_off_is_saved_as_a_misread(env, ddb):
-    kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000)])
-    kit.send_photo(water(1250, serial="W-1256"))
-    kit.choose("confirm")
-    saved = kit.readings("W-1250")[-1]
-    assert saved["failed_photos"] == [saved["image_key"]]
-
-
 @pytest.mark.parametrize("uncertain", [True, False])
 def test_an_uncertain_serial_of_a_new_meter_says_so_on_the_first_question(env, ddb, uncertain):
     kit = Kit()
@@ -693,12 +719,118 @@ def test_an_uncertain_serial_of_a_new_meter_says_so_on_the_first_question(env, d
     assert (texts.serial_doubt("2721056") in card_text(card)) is uncertain
 
 
-def test_a_serial_matched_one_digit_off_drops_the_doubt(env, ddb):
+@pytest.mark.parametrize(
+    ("serial", "photo_model", "meter_model", "doubted"),
+    [
+        # The case it is for: the model's meters have 7-digit serials, the photo's has 8.
+        ("27720792", "ARAD M20", "ARAD M20", True),
+        # The model is compared as printed, ignoring case, spaces and punctuation.
+        ("27720792", "Arad M-20", "ARAD M20", True),
+        ("2721056", "ARAD M20", "ARAD M20", False),
+        # Another model's lengths say nothing about this one's.
+        ("27720792", "SENSUS 620", "ARAD M20", False),
+        # With no model on either side there is nothing to compare.
+        ("27720792", None, "ARAD M20", False),
+        ("27720792", "ARAD M20", None, False),
+    ],
+)
+def test_a_new_serial_of_a_length_no_meter_of_its_model_has_is_doubted(
+    env, ddb, serial, photo_model, meter_model, doubted
+):
     kit = Kit()
-    _water_apartment(kit, [reading("2026-10-01", 1000)])
-    kit.send_photo(water(1250, serial="W-1256", serial_uncertain=True))
+    kit.meter(kit.apartment(), "2720792", "water", [], meter_model=meter_model)
+    photo = water(1250, serial=serial, meter_model=photo_model)
+    card = kit.send_photo(photo).snapshot.card
+    assert card["kind"] == "property"
+    assert (texts.serial_doubt(serial) in card_text(card)) is doubted
+
+
+# A photo of an ARAD M20 whose model lists both the number on its dial and the one on its ring.
+DIAL_AND_RING = [("2720792", False), ("17-20065890", True)]
+
+
+def test_of_the_numbers_listed_the_one_of_a_known_meter_is_its_serial(env, ddb):
+    kit = Kit()
+    kit.meter(kit.apartment(), "2720792", "water", [reading("2026-10-01", 700)])
+    card = kit.send_photo(water(725, serials=DIAL_AND_RING)).snapshot.card
+    assert card["kind"] == "reading"
+    assert "2720792" in card["title"]
+
+
+def test_of_the_numbers_listed_the_one_of_its_models_length_is_its_serial(env, ddb):
+    kit = Kit()
+    kit.meter(kit.apartment(), "2720842", "water", [], meter_model="ARAD M20")
+    card = kit.send_photo(water(725, serials=DIAL_AND_RING, meter_model="ARAD M20")).snapshot.card
+    assert card["kind"] == "property"
     [item] = kit.store.pending(USER.email)
-    assert (item["data"]["serial"], item["data"]["serial_uncertain"]) == ("W-1250", False)
+    assert (item["data"]["serial"], item["data"]["serial_uncertain"]) == ("2720792", False)
+
+
+def test_numbers_listed_that_nothing_tells_apart_ask_which_is_the_serial(env, ddb):
+    kit = Kit()
+    card = kit.send_photo(water(725, serials=DIAL_AND_RING, meter_model="ARAD M20")).snapshot.card
+    assert card["kind"] == "serial_choice"
+    assert [o["label"] for o in card["options"]] == ["2720792", "17-20065890"]
+    title, _ = texts.serial_choice()
+    assert card["title"] == title
+    assert kit.choose("serial_1").snapshot.card["kind"] == "property"
+    [item] = kit.store.pending(USER.email)
+    assert (item["data"]["serial"], item["data"]["serial_uncertain"]) == ("17-20065890", True)
+
+
+@pytest.mark.parametrize(
+    ("listed", "buttons"),
+    [
+        # Certain numbers first, whatever the model's order.
+        ([("17-20065890", True), ("2720792", False)], ["2720792", "17-20065890"]),
+        # Among numbers of equal certainty, the model's order: nearest the counter first.
+        ([("2720792", False), ("17-20065890", False)], ["2720792", "17-20065890"]),
+        ([("17-20065890", False), ("2720792", False)], ["17-20065890", "2720792"]),
+    ],
+)
+def test_the_serial_question_offers_the_likeliest_number_first_as_its_default(
+    env, ddb, listed, buttons
+):
+    card = Kit().send_photo(water(725, serials=listed)).snapshot.card
+    assert [o["label"] for o in card["options"]] == buttons
+    assert card["default"] == "serial_0"
+
+
+def test_linking_a_meter_settles_the_waiting_serial_questions_its_length_decides(env, ddb):
+    kit = Kit([edit("property", "הגפן 7"), edit("apartment", "עורף")])
+    kit.send_photo(water(725, serials=DIAL_AND_RING, meter_model="ARAD M20"))
+    other = [("2720756", False), ("17-20065889", True)]
+    kit.send_photo(water(785, serials=other, meter_model="ARAD M20"))
+    kit.choose("serial_0")
+    kit.say("הגפן 7")
+    kit.say("עורף")
+    kit.choose("hint_2")
+    kit.choose("confirm")
+    [item] = kit.store.pending(USER.email)
+    assert (item["step"], item["data"]["serial"]) == ("property", "2720756")
+
+
+def test_a_typed_serial_answers_which_is_the_serial(env, ddb):
+    kit = Kit([edit("serial", "2720792")])
+    kit.send_photo(water(725, serials=DIAL_AND_RING))
+    assert kit.say("2720792").snapshot.card["kind"] == "property"
+    [item] = kit.store.pending(USER.email)
+    assert item["data"]["serial"] == "2720792"
+
+
+def test_a_photo_listing_no_number_has_an_unreadable_serial(env, ddb):
+    kit = Kit()
+    card = kit.send_photo(water(725, serials=[])).snapshot.card
+    assert card["kind"] == "unreadable"
+
+
+def test_a_new_serial_of_a_length_only_a_retired_meter_has_is_doubted(env, ddb):
+    kit = Kit()
+    apartment = kit.apartment()
+    kit.meter(apartment, "2720792", "water", [], meter_model="ARAD M20")
+    kit.meter(apartment, "27207921", "water", [], retired_at="2026-10-01", meter_model="ARAD M20")
+    card = kit.send_photo(water(1250, serial="27720792", meter_model="ARAD M20")).snapshot.card
+    assert texts.serial_doubt("27720792") in card_text(card)
 
 
 def test_an_uncertain_value_is_proposed_with_its_doubt(env, ddb):
@@ -732,34 +864,35 @@ def _meter_read_lines(caplog):
     return [json.loads(r.getMessage()) for r in caplog.records if '"meter_read"' in r.getMessage()]
 
 
-def test_a_read_logs_what_the_model_read_and_the_serial_it_matched(env, ddb, caplog):
+def test_a_read_logs_what_the_model_read_and_the_known_serial_it_is_near(env, ddb, caplog):
     caplog.set_level("INFO")
     kit = Kit()
     _water_apartment(kit, [reading("2026-10-01", 1000)])
-    kit.send_photo(water(1250, serial="W-1256", serial_uncertain=True, uncertain=True))
+    photo = water(1250, serial="W-1256", serial_uncertain=True, uncertain=True, meter_model="ARAD")
+    kit.send_photo(photo)
     assert _meter_read_lines(caplog) == [
         {
             "event": "meter_read",
             "meter_type": "water",
+            "serials": [{"serial": "W-1256", "uncertain": True}],
             "serial": "W-1256",
-            "serial_unreadable": False,
-            "serial_uncertain": True,
             "candidates": [
                 {"value": 1250, "position": "single", "unit": "m3", "unreadable_digits": True}
             ],
             "handwritten_label": None,
-            "matched_serial": "W-1250",
+            "meter_model": "ARAD",
+            "near_serial": "W-1250",
         }
     ]
 
 
-def test_a_read_of_a_known_serial_logs_no_match(env, ddb, caplog):
+def test_a_read_of_a_known_serial_logs_no_near_serial(env, ddb, caplog):
     caplog.set_level("INFO")
     kit = Kit()
     _water_apartment(kit, [reading("2026-10-01", 1000)])
     kit.send_photo(water(1250))
     [line] = _meter_read_lines(caplog)
-    assert line["matched_serial"] is None
+    assert line["near_serial"] is None
 
 
 def test_typing_the_serial_as_the_reading_asks_for_the_reading(env, ddb):

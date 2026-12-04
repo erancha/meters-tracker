@@ -203,6 +203,17 @@ def test_second_meter_of_apartment_skips_hint_question(env, ddb):
     assert [r["date"] for r in kit.readings("W-1250")] == ["2026-10-29"]
 
 
+def test_a_linked_meter_keeps_the_model_its_photo_names(env, ddb):
+    kit = Kit([edit("property", "הגפן 7"), edit("apartment", "עורף")])
+    apartment = kit.apartment()
+    kit.meter(apartment, "E-392", "electricity", [reading("2026-10-01", 392000)], display_choice=0)
+    kit.send_photo(water(meter_model="ARAD M20"))
+    kit.say("הגפן 7")
+    kit.say("עורף")
+    kit.choose("confirm")
+    assert kit.store.meter(ACCOUNT, "W-1250")["meter_model"] == "ARAD M20"
+
+
 def test_same_type_meter_proposes_replacement_and_retires_old(env, ddb):
     kit = Kit([edit("property", "הגפן 7"), edit("apartment", "עורף")])
     apartment = kit.apartment()

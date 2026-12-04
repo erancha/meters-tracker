@@ -190,13 +190,6 @@ def lower_reading(prev: dict, value):
     )
 
 
-def serial_matched(read, known) -> str:
-    return (
-        f"המספר הסידורי נקרא כ-{read}, ספרה אחת שונה מהמונה {known}, ולכן הקריאה שויכה אליו. "
-        "אם זה מונה אחר, אפשר לכתוב את המספר הסידורי הנכון."
-    )
-
-
 def retired_meter_alone(serial) -> str:
     return (
         f"המונה {serial} אינו פעיל, ולכן הקריאה לא נשמרה. אם הוא עדיין מותקן, אפשר לכתוב "
@@ -875,6 +868,23 @@ def link_property(meter_type, serial, serial_uncertain, property_names):
     if property_names:
         return title, [*doubt, "אפשר לבחור נכס קיים, או לכתוב כתובת של נכס חדש."]
     return title, [*doubt, "אין עדיין נכסים. מהי כתובת הנכס?"]
+
+
+def near_serial(meter_type, read, known):
+    return f"האם זה {meter_name(meter_type, known)}?", [
+        f"המספר הסידורי נקרא כ־{read}, ספרה אחת שונה ממנו.",
+        "אם זה מונה אחר, אפשר לבחור מונה חדש או לכתוב את המספר הנכון.",
+    ]
+
+
+def serial_choice():
+    return "איזה מספר הוא המספר הסידורי של המונה?", [
+        "במונה יש כמה מספרים שכל אחד מהם יכול להיות המספר הסידורי. אפשר גם לכתוב את המספר הנכון."
+    ]
+
+
+def new_meter(serial) -> str:
+    return f"מונה חדש: {serial}"
 
 
 def serial_doubt(serial) -> str:

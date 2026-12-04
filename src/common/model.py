@@ -74,13 +74,23 @@ class Candidate(BaseModel):
         return None if value is None else reading_value(value)
 
 
+class SerialCandidate(BaseModel):
+    """A number on the meter that may be its serial; uncertain when a digit of it is."""
+
+    serial: str
+    uncertain: bool
+
+
 class MeterReadingResult(BaseModel):
+    """What the model read on a meter photo. serials lists every number that may be the meter's
+    serial, since a meter can carry several (a printed one, one engraved on its body); the flow
+    picks among them."""
+
     meter_type: Literal["water", "electricity", "unknown"]
-    serial: str | None
-    serial_unreadable: bool
-    serial_uncertain: bool
+    serials: list[SerialCandidate]
     candidates: list[Candidate]
     handwritten_label: str | None
+    meter_model: str | None
 
 
 class StatementResult(BaseModel):

@@ -25,6 +25,7 @@ from common.model import (
     OpenAIModel,
     Operation,
     RecordsQuery,
+    SerialCandidate,
     StatementResult,
     Usage,
     build_model,
@@ -47,11 +48,10 @@ MODEL_IDS = {ClaudeModel: "claude-opus-5-5", OpenAIModel: "gpt-6.1-sol"}
 def _reading():
     return MeterReadingResult(
         meter_type="water",
-        serial="123",
-        serial_unreadable=False,
-        serial_uncertain=False,
+        serials=[SerialCandidate(serial="123", uncertain=False)],
         candidates=[],
         handwritten_label=None,
+        meter_model=None,
     )
 
 

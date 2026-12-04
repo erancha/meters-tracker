@@ -20,7 +20,7 @@ from engine_kit import (
 
 from common import texts
 from common.flows import card_text
-from common.model import IntentResult
+from common.model import IntentResult, SerialCandidate
 
 START = "2026-09-01"
 
@@ -505,7 +505,9 @@ def test_an_unknown_photo_with_a_serial_is_not_read_as_a_statement(env, ddb):
         raise AssertionError("read_statement called for a photo with a serial")
 
     kit.model.read_statement = no_statement_read
-    result = kit.send_photo(UNKNOWN.model_copy(update={"serial": "X-77"}))
+    result = kit.send_photo(
+        UNKNOWN.model_copy(update={"serials": [SerialCandidate(serial="X-77", uncertain=False)]})
+    )
     assert [r.text for r in result.replies] == [texts.not_a_meter()]
 
 

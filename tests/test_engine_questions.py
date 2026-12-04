@@ -240,11 +240,10 @@ def test_an_unknown_field_on_a_photo_says_what_a_photo_takes(env, ddb):
 
 _NOT_A_METER = MeterReadingResult(
     meter_type="unknown",
-    serial=None,
-    serial_unreadable=False,
-    serial_uncertain=False,
+    serials=[],
     candidates=[candidate(960, "single", "m3")],
     handwritten_label=None,
+    meter_model=None,
 )
 
 

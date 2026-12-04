@@ -33,7 +33,7 @@ from common.corrections import address_refusal
 from common.engine import AlreadyHandled
 from common.fields import FIELDS
 from common.flows import Action, card_text, meter_photo
-from common.model import IntentResult, MeterReadingResult, Operation
+from common.model import IntentResult, MeterReadingResult, Operation, SerialCandidate
 
 FIRST, SECOND = "2026-05-01", "2026-07-01"
 SERIAL = "2721056"
@@ -1467,11 +1467,10 @@ def test_the_records_block_lists_every_waiting_card_with_its_form(env, ddb):
 
 NOT_A_METER = MeterReadingResult(
     meter_type="unknown",
-    serial=None,
-    serial_unreadable=False,
-    serial_uncertain=False,
+    serials=[],
     candidates=[candidate(960, "single", "m3")],
     handwritten_label=None,
+    meter_model=None,
 )
 
 
@@ -1505,7 +1504,9 @@ def test_typed_serial_reopens_a_photo_called_not_a_meter(env, ddb):
 def test_a_typed_serial_equal_to_the_one_read_still_records_the_miss_once(env, ddb):
     kit = Kit(today=date(2026, 8, 20))
     _seeded(kit)
-    kit.send_photo(NOT_A_METER.model_copy(update={"serial": "W-9"}))
+    kit.send_photo(
+        NOT_A_METER.model_copy(update={"serials": [SerialCandidate(serial="W-9", uncertain=False)]})
+    )
     key = _photo_message(kit)["image_key"]
     _reopen(kit, ("serial", "W-9"))
     assert kit.card()["kind"] == "unreadable"
@@ -1571,7 +1572,9 @@ def test_misread_retired_serial_reopens(env, ddb):
 def test_statement_read_as_meter_reopens_as_statement(env, ddb):
     kit = Kit(today=date(2026, 8, 20))
     _seeded(kit)
-    read_as_meter = NOT_A_METER.model_copy(update={"serial": "12345", "candidates": []})
+    read_as_meter = NOT_A_METER.model_copy(
+        update={"serials": [SerialCandidate(serial="12345", uncertain=False)], "candidates": []}
+    )
     result = kit.send_photo(read_as_meter, as_statement=statement(0.7, 16.5))
     assert result.replies[-1].text == texts.not_a_meter()
     key = _photo_message(kit)["image_key"]
@@ -1607,7 +1610,9 @@ def test_meter_read_as_statement_reopens_as_meter(env, ddb):
 def test_a_meter_forced_on_a_photo_with_no_type_asks_its_type(env, ddb):
     kit = Kit(today=date(2026, 8, 20))
     _seeded(kit)
-    kit.send_photo(NOT_A_METER.model_copy(update={"serial": "W-9"}))
+    kit.send_photo(
+        NOT_A_METER.model_copy(update={"serials": [SerialCandidate(serial="W-9", uncertain=False)]})
+    )
     result = _reopen(kit, ("kind", "meter"))
     assert result.snapshot.card["kind"] == "unreadable"
     assert texts.UNREADABLE_TYPE in _text(result.snapshot.card)

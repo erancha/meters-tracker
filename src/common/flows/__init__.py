@@ -68,6 +68,9 @@ POSITIONS = DISPLAY_POSITIONS
 FAILURE_FIELDS = ("failed_photos", "model")
 # The flows a meter photo's pending item passes through.
 READING_KINDS = ("meter_photo", "link_meter")
+# The meter photo's step asking which of the numbers listed on the meter is its serial; a link
+# saved meanwhile may settle it.
+SERIAL_CHOICE = "serial_choice"
 # The target of an edit on the card on screen.
 CARD_TARGET = "card"
 # The item key holding the field a card asked for again; absent while it asks for none.

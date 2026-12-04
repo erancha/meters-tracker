@@ -24,9 +24,11 @@ and back, and a real-model check reads the readings that carry failed photos
   empty", cleared by its next saved reading), `bill_declined_on` (the day the owner last
   declined a suggested bill, null once a bill is saved).
 - `meters` — pk account, sk serial: `apartment_id`, `type` (`water` or `electricity`),
-  `display_choice`, `label_hint`, `retired_at`, `replaces` (the serial of the meter it
-  replaced), `billed_to` (the `date#seq` key of the end reading of its latest bill, null until
-  billed), and after a correction renames or merges it, `former_serials`.
+  `display_choice`, `label_hint`, `meter_model` (the maker and model printed on the meter as the
+  photo that linked it read them; null, or absent on a row, when none was read), `retired_at`,
+  `replaces` (the serial of the meter it replaced), `billed_to` (the `date#seq` key of the end
+  reading of its latest bill, null until billed), and after a correction renames or merges it,
+  `former_serials`.
 - `bills` — pk `account#apartment_id`, sk created timestamp: `meters` (one line per meter:
   `serial`, `type`, `start` and `end` as reading keys, `units`, `price`, `amount`,
   `tariff_changed`, `prepaid` (the monthly amount it was billed with, null for none) and
