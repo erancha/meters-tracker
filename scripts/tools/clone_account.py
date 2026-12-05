@@ -10,7 +10,8 @@ confirmed on a link card, or that holds bills, tariffs or waiting cards, is refu
 - gather: the source's rows to copy and the photos they name
 - chat: the rebuilt chat, or Unfit naming what does not fit it
 - readdress: a row with the source's address swapped for the target's, in keys and photo keys
-- clone: prints the plan; when confirmed resets the target and writes the copy
+- clone: prints the plan; when confirmed resets the target, writes the copy and makes the target
+  the owner of its account
 - main: clone, confirmed only by --yes
 """
 
@@ -27,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import reset_account
 
+from common.access import OWNER
 from common.paging import scan_all
 
 NOT_CONFIRMED = "Nothing was written; run again with --yes to reset the target and clone."
@@ -149,6 +151,11 @@ def clone(stack: str, source: str, target: str, confirmed: bool) -> bool:
         with tables[name].batch_writer() as batch:
             for item in items:
                 batch.put_item(Item=item)
+    # The admin's count finds accounts by their owner rows, which the reset removed; the app
+    # would write this one only at the target's next sign-in.
+    tables["access"].put_item(
+        Item={"pk": target, "email": target, "account": target, "role": OWNER}
+    )
     print(f"Cloned {source} into {target}.")
     return True
 

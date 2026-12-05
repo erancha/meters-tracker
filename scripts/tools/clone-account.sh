@@ -13,8 +13,8 @@
 # now, writes nothing, and exits 1.
 #
 # A source with bills, tariffs or waiting cards, or a reading not confirmed on a link card, is
-# refused (exit 2) before anything is written. The target's access row is not copied; the app
-# creates it at the target's next sign-in. Requires scripts/lib/aws-config.sh.
+# refused (exit 2) before anything is written. The target becomes the owner of its account, as
+# its first sign-in would make it. Requires scripts/lib/aws-config.sh.
 #
 #   ./scripts/tools/clone-account.sh clean@gmail.com owner@gmail.com
 #   ./scripts/tools/clone-account.sh clean@gmail.com owner@gmail.com --yes

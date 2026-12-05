@@ -66,7 +66,11 @@ def test_the_clone_copies_the_rows_and_photos_with_a_clean_chat(env, ddb, stack)
     assert _files(f"{TARGET}/") == [saved["image_key"]]
     roles = [m["role"] for m in kit.store.messages(TARGET, "2026")]
     assert roles == ["assistant", "user", "assistant", "user", "assistant"]
-    assert kit.store.access_get(TARGET) is None
+    assert kit.store.access_get(TARGET) == {
+        "email": TARGET,
+        "account": TARGET,
+        "role": OWNER_ROLE,
+    }
 
 
 def test_the_dry_run_writes_nothing(env, ddb, stack):
