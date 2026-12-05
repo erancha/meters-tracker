@@ -42,8 +42,8 @@ logger = get_logger(__name__)
 
 PROVIDERS = ("anthropic", "openai")
 MAX_TOKENS = 2000
-# A hung attempt fails in seconds rather than holding the turn until the api Lambda is killed;
-# a photo's read and its note's classification share that Lambda's time limit.
+# A hung attempt fails in seconds rather than holding the turn until the api Lambda is killed,
+# whose time limit a photo's reads share.
 REQUEST_TIMEOUT_SECONDS = 25
 MAX_RETRIES = 1
 # The find_records rounds one classification may take; the request after the last one turns the

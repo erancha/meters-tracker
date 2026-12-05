@@ -115,7 +115,6 @@ class Action:
     text: str | None = None
     image: bytes | None = None
     media_type: str | None = None
-    note: str | None = None
     # The day a photo was taken, YYYY-MM-DD, as the browser read it from the photo's metadata.
     taken_on: str | None = None
     choice: Choice | None = None

@@ -237,8 +237,8 @@ def from_statement(
     engine, user, item, statement: StatementResult, photo_date, date_is_sent_day: bool
 ) -> list[Reply]:
     """Turns a photo's pending item into a tariffs card holding the statement's prices, effective
-    from the earliest date the statement shows them in force, else from photo_date (the photo's
-    note's date, or the day it was sent). It replaces the tariffs item already waiting; when that
+    from the earliest date the statement shows them in force, else from photo_date (the day the
+    photo was taken, or the day it was sent). It replaces the tariffs item already waiting; when that
     item's date came from a bill, the card takes the earliest bill end date still unpriced, if
     any, unless the statement's own date is earlier still, since the prices were in force from
     that date on. The replaced item leaves the queue once the card is stored."""

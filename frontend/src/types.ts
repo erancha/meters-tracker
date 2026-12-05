@@ -76,7 +76,7 @@ export interface TurnResult {
  *  stamp of a failed message to retry. */
 export type TurnBody =
   | { text: string }
-  | { image: string; media_type: string; note?: string; taken_on?: string }
+  | { image: string; media_type: string; taken_on?: string }
   | { choice: { pending: string; version: number; option: string } }
   | { retry: string };
 

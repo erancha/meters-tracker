@@ -152,12 +152,12 @@ class Kit:
         self._photos[digest] = result
         self._statements[digest] = as_statement
 
-    def send_photo(self, result, note=None, as_statement=NOT_STATEMENT, taken_on=None):
+    def send_photo(self, result, as_statement=NOT_STATEMENT, taken_on=None):
         """Sends a photo the model reads as result, and as as_statement when result is no meter;
         taken_on is the date the browser read from the photo."""
         image = f"photo-{len(self._photos)}".encode()
         self.register_photo(image, result, as_statement)
-        action = Action(image=image, media_type="image/jpeg", note=note, taken_on=taken_on)
+        action = Action(image=image, media_type="image/jpeg", taken_on=taken_on)
         return self.engine.turn(self.user, action)
 
     def choose(self, option):
@@ -218,8 +218,8 @@ class Kit:
         for r in readings:
             self.store.put_reading(self.account, serial, r)
 
-    def send_statement(self, result=None, note=None):
-        return self.send_photo(UNKNOWN, note, statement() if result is None else result)
+    def send_statement(self, result=None):
+        return self.send_photo(UNKNOWN, statement() if result is None else result)
 
     def tariff(self, effective_date, electricity, water):
         self.store.put_tariff(

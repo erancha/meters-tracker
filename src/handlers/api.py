@@ -154,7 +154,7 @@ def _action(body):
     keys = set(body)
     if keys == {"text"} and _is_str(body["text"]):
         return Action(text=body["text"])
-    if {"image", "media_type"} <= keys <= {"image", "media_type", "note", "taken_on"}:
+    if {"image", "media_type"} <= keys <= {"image", "media_type", "taken_on"}:
         return _image_action(body)
     if keys == {"choice"}:
         return _choice_action(body["choice"])
@@ -175,11 +175,10 @@ def _is_day(value) -> bool:
 
 
 def _image_action(body):
-    note, taken_on = body.get("note"), body.get("taken_on")
+    taken_on = body.get("taken_on")
     if not (
         _is_str(body["image"])
         and _is_str(body["media_type"])
-        and (note is None or _is_str(note))
         and (taken_on is None or _is_day(taken_on))
     ):
         raise _invalid()
@@ -194,7 +193,7 @@ def _image_action(body):
     if body["media_type"] not in IMAGE_TYPES:
         raise _Rejected(400, {"error": "unsupported_image_type"})
     logger.info("photo_upload bytes=%d media_type=%s", len(data), body["media_type"])
-    return Action(image=data, media_type=body["media_type"], note=note, taken_on=taken_on)
+    return Action(image=data, media_type=body["media_type"], taken_on=taken_on)
 
 
 def _choice_action(choice):

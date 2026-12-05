@@ -252,13 +252,13 @@ class Engine:
         if action.choice is not None:
             return self._result(user, before, self._choose(user, action))
         if action.image is not None and user.admin:
-            self._append(user, "user", action.note)
+            self._append(user, "user", None)
             return self._result(user, before, [Reply(texts.admin_only())])
         if action.image is not None:
             seq = self.stamp()
             image_key = self.files.put_image(user.account, seq, action.image, action.media_type)
             message = self._append(
-                user, "user", action.note, image_key=image_key, taken_on=action.taken_on
+                user, "user", None, image_key=image_key, taken_on=action.taken_on
             )
             sent_on = self.clock().isoformat()
             replies = self._handle(
@@ -271,7 +271,6 @@ class Engine:
                     image_key,
                     action.image,
                     action.media_type,
-                    action.note,
                     sent_on,
                     action.taken_on,
                     message["at"],
@@ -442,7 +441,6 @@ class Engine:
             message["image_key"],
             image,
             media_type,
-            message["text"],
             sent_on,
             # taken_on is absent on a photo message stored without one.
             message.get("taken_on"),

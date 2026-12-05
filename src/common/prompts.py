@@ -254,6 +254,3 @@ colon, in the records block's format."""
 
 # The find_records answer when no apartment has every word of the query.
 NO_APARTMENT_MATCH = "No apartment matches {query}. The apartments: {names}"
-
-# The find_records answer while a photo's note is read; that read looks for the note's date alone.
-NOTE_HAS_NO_RECORDS = "A photo's note is read for its date only; no saved record is looked up."

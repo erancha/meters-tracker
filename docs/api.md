@@ -23,7 +23,7 @@ resolving the JWT's email to an account ([Sign-in](sign-in.md#accounts-and-roles
   included, adds a question for the last days' readings count with its reply and may add a
   greeting ([Bill lifecycle](domain-rules.md#bill-lifecycle)).
 - `POST /turn` — one user action, exactly one of `{"text"}`,
-  `{"image", "media_type", "note"?, "taken_on"?}` with a base64 JPEG or PNG of at most 4 MiB and
+  `{"image", "media_type", "taken_on"?}` with a base64 JPEG or PNG of at most 4 MiB and
   the `YYYY-MM-DD` day the browser read from the photo's EXIF before shrinking it,
   `{"choice": {"pending", "version", "option"}}` naming the card's pending item, its version and
   one of its options, or `{"retry"}` naming a failed message by its stamp. It returns the replies,

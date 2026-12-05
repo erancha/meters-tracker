@@ -165,13 +165,6 @@ def test_a_photo_is_dated_the_day_it_was_taken_and_says_so(env, ddb):
     assert kit.readings("W-1250")[-1]["date"] == "2026-10-27"
 
 
-def test_a_note_naming_a_date_outweighs_the_taken_date(env, ddb):
-    kit = Kit([edit("date", "2026-10-10")])
-    _water_apartment(kit, [reading("2026-10-01", 1000)])
-    kit.send_photo(water(1100), note="צולם ב-10/10", taken_on="2026-10-27")
-    assert kit.card()["lines"][-1] == texts.DATE_LINE.format("10/10/2026")
-
-
 def test_a_taken_date_after_the_day_it_was_sent_keeps_the_day_it_was_sent(env, ddb):
     kit = Kit()
     _water_apartment(kit, [reading("2026-10-01", 1000)])
@@ -181,9 +174,9 @@ def test_a_taken_date_after_the_day_it_was_sent_keeps_the_day_it_was_sent(env, d
 
 
 def test_backdated_reading_inserts_by_date(env, ddb):
-    kit = Kit([edit("date", "2026-10-10")])
+    kit = Kit()
     _water_apartment(kit, [reading("2026-10-01", 1000), reading("2026-10-20", 1100)])
-    kit.send_photo(water(1050), note="צולם ב-10/10")
+    kit.send_photo(water(1050), taken_on="2026-10-10")
     assert "10/10/2026" in "\n".join(kit.card()["lines"])
     kit.choose("confirm")
     assert [(r["date"], r["value"]) for r in kit.readings("W-1250")] == [
@@ -191,34 +184,6 @@ def test_backdated_reading_inserts_by_date(env, ddb):
         ("2026-10-10", 1050),
         ("2026-10-20", 1100),
     ]
-
-
-def test_a_note_is_classified_with_the_date_the_photo_would_take(env, ddb):
-    kit = Kit([edit("date", "2026-10-10")])
-    _water_apartment(kit, [reading("2026-10-01", 1000)])
-    kit.send_photo(water(1100), note="צולם ב-10/10")
-    assert kit.model.classified == [("צולם ב-10/10", f"{texts.FORM_TITLE}:\ndate: 2026-10-29")]
-
-
-def test_a_note_that_is_only_a_date_dates_the_reading(env, ddb):
-    kit = Kit([edit(None, "2026-10-10")])
-    _water_apartment(kit, [reading("2026-10-01", 1000)])
-    kit.send_photo(water(1100), note="10/10")
-    assert "10/10/2026" in card_text(kit.card())
-
-
-def test_a_note_naming_a_day_after_the_photo_keeps_the_day_it_was_sent(env, ddb):
-    kit = Kit([edit("date", "2026-10-30")])
-    _water_apartment(kit, [reading("2026-10-01", 1000)])
-    kit.send_photo(water(1100), note="צולם מחר")
-    assert "29/10/2026" in card_text(kit.card())
-
-
-def test_a_note_naming_no_date_keeps_the_day_it_was_sent(env, ddb):
-    kit = Kit([edit("serial", "W-1250")])
-    _water_apartment(kit, [reading("2026-10-01", 1000)])
-    kit.send_photo(water(1100), note="המונה של עורף")
-    assert "29/10/2026" in card_text(kit.card())
 
 
 def test_retired_serial_is_refused(env, ddb):
@@ -964,9 +929,9 @@ def test_a_reading_within_the_meters_usual_consumption_is_saved_with_one_press(e
 
 def test_a_backdated_reading_above_the_next_one_is_questioned(env, ddb):
     """56,756 dated before a saved 54,176 would make the meter run back between them."""
-    kit = Kit([edit("date", "2026-10-10")])
+    kit = Kit()
     _water_apartment(kit, [reading("2026-10-20", 1100)])
-    kit.send_photo(water(1150), note="צולם ב-10/10")
+    kit.send_photo(water(1150), taken_on="2026-10-10")
     card = kit.choose("confirm").snapshot.card
     assert card["kind"] == "above_next"
     assert options(card) == ["misread", "reject"]
@@ -977,9 +942,9 @@ def test_a_backdated_reading_above_the_next_one_is_questioned(env, ddb):
 
 
 def test_a_reading_dated_before_every_other_names_the_next_one(env, ddb):
-    kit = Kit([edit("date", "2026-10-10")])
+    kit = Kit()
     _water_apartment(kit, [reading("2026-10-20", 1100)])
-    kit.send_photo(water(1050), note="צולם ב-10/10")
+    kit.send_photo(water(1050), taken_on="2026-10-10")
     reply = kit.choose("confirm").replies[-1].text
     assert texts.no_previous_reading() not in reply
     assert texts.reading_line("קריאה הבאה", reading("2026-10-20", 1100)) in reply

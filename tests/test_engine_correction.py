@@ -1248,7 +1248,7 @@ FORMER = User(email=OLD, account=ACCOUNT, role=DELEGATE)
 def _photo_as(kit, user, result):
     image = f"photo-{len(kit._photos)}".encode()
     kit.register_photo(image, result)
-    return kit.engine.turn(user, Action(image=image, media_type="image/jpeg", note=None))
+    return kit.engine.turn(user, Action(image=image, media_type="image/jpeg"))
 
 
 def _delegate_with_a_meter(kit, hint_months=None):

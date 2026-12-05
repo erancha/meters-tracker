@@ -54,7 +54,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 
-from common import dates, prompts, texts
+from common import dates, texts
 from common.account import reading_id
 from common.billing import apartment_meters, billing_start, covering_end, is_late, past_hint
 from common.dates import parse_iso
@@ -69,7 +69,6 @@ from common.fields import (
 )
 from common.flows import (
     AWAITING,
-    CARD_TARGET,
     FAILURE_FIELDS,
     POSITIONS,
     READING,
@@ -87,7 +86,6 @@ from common.flows import (
     edit_read,
     end_vacancy,
     failure_record,
-    form_context,
     known_meter,
     link_meter,
     make_card,
@@ -292,7 +290,6 @@ def start(
     image_key,
     image,
     media_type,
-    note,
     sent_on,
     taken_on,
     message_at,
@@ -314,9 +311,7 @@ def start(
     engine.store.put_pending(user.email, item)
     try:
         result, statement = _read(engine, image, media_type, kind)
-        reading_date, date_is_sent_day, date_is_taken_day = _reading_date(
-            engine, note, sent_on, taken_on
-        )
+        reading_date, date_is_sent_day, date_is_taken_day = _reading_date(sent_on, taken_on)
     except Exception:
         engine.store.delete_pending(user.email, seq)
         raise
@@ -631,31 +626,14 @@ def _absorb_superseded(engine, user, item):
         drop(engine, user, other, [])
 
 
-def _reading_date(engine, note, sent_on, taken_on) -> tuple[str, bool, bool]:
-    """The reading's date, then whether it is sent_on and whether it is the taken day: the note's
-    date, else the day the photo was taken, else sent_on, the day it was sent and not the day it
-    is read, since a retry may read a photo days later. The note is classified as an edit of a
-    form holding only the date. A note date that does not fit, or a taken day after sent_on,
-    leaves the next source; the card shows the date, which a typed date corrects."""
-    fallback = (sent_on, True, False)
+def _reading_date(sent_on, taken_on) -> tuple[str, bool, bool]:
+    """The reading's date, then whether it is sent_on and whether it is the taken day: the day
+    the photo was taken, else sent_on, the day it was sent and not the day it is read, since a
+    retry may read a photo days later. A taken day after sent_on is no real one and leaves
+    sent_on; the card shows the date, which a typed date corrects."""
     if taken_on is not None and taken_on <= sent_on:
-        fallback = (taken_on, False, True)
-    if note is None:
-        return fallback
-    sent_day = parse_iso(sent_on)
-    intent = engine.model.classify(
-        note, form_context({"date": sent_on}), sent_day, lambda query: prompts.NOTE_HAS_NO_RECORDS
-    )
-    # A bare date has no field, and the note's form has only the date for it to fill.
-    named = [
-        o.value for o in intent.operations if o.target == CARD_TARGET and o.field in (None, "date")
-    ]
-    if intent.intent != "edit" or not named:
-        return fallback
-    try:
-        return parse(field_for("card", "date"), named[0], sent_day), False, False
-    except InvalidValue:
-        return fallback
+        return taken_on, False, True
+    return sent_on, True, False
 
 
 def route(engine, user, item) -> list[Reply]:
