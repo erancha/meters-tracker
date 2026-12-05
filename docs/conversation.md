@@ -57,6 +57,13 @@ reading.
   מספר הוא המספר הסידורי?" with a button per number, likeliest first as its default: the numbers
   the model is sure of, then in its order, nearest the counter first. A typed serial answers it
   too, and linking a meter gives each waiting question another pick by the new meter's length.
+- **Reading again.** A language model picks its answer with some randomness that no setting
+  removes, so it can read one photo differently from one call to the next, and a digit it adds or
+  drops shows in the serial's length. So when a water photo lists numbers and none has a length
+  the account's live meters of the same model share, the app reads the photo again without
+  asking, three reads at most. The first read listing a number of such a length stands, else the
+  last one, and the rules above and below apply to it. Each discarded read is logged as
+  `meter_reread`.
 - **Near-miss serial.** A read water serial that names no meter but differs in one digit from
   the serial of exactly one live water meter of the same length asks "האם זה מונה מים …?", since a
   misread digit is the model's usual serial error and a serial a digit away can as well be another

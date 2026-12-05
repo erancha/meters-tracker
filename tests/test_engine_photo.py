@@ -822,6 +822,60 @@ def test_a_new_serial_of_a_length_only_a_retired_meter_has_is_doubted(env, ddb):
     assert texts.serial_doubt("27720792") in card_text(card)
 
 
+# Reads of one ARAD M20 photo: the dial's number with a digit doubled, and read right.
+STUTTERED = water(752, serials=[("27720735", False), ("20065883", True)], meter_model="ARAD M20")
+READ_RIGHT = water(752, serials=[("2720735", False), ("20065883", True)], meter_model="ARAD M20")
+
+
+def test_a_read_listing_no_number_of_its_models_length_is_read_again(env, ddb):
+    kit = Kit()
+    kit.meter(kit.apartment(), "2720842", "water", [], meter_model="ARAD M20")
+    card = kit.send_photo([STUTTERED, READ_RIGHT]).snapshot.card
+    assert card["kind"] == "property"
+    [item] = kit.store.pending(USER.email)
+    assert item["data"]["serial"] == "2720735"
+    assert kit.model.meter_reads == 2
+
+
+def test_a_single_number_of_another_length_is_read_again(env, ddb):
+    kit = Kit()
+    kit.meter(kit.apartment(), "2720842", "water", [], meter_model="ARAD M20")
+    stuttered = water(752, serial="27720735", meter_model="ARAD M20")
+    card = kit.send_photo([stuttered, water(752, serial="2720735", meter_model="ARAD M20")])
+    assert texts.serial_doubt("2720735") not in card_text(card.snapshot.card)
+    [item] = kit.store.pending(USER.email)
+    assert item["data"]["serial"] == "2720735"
+
+
+def test_a_photo_is_read_three_times_at_most_and_the_last_read_stands(env, ddb):
+    kit = Kit()
+    kit.meter(kit.apartment(), "2720842", "water", [], meter_model="ARAD M20")
+    last = water(752, serials=[("27207355", False), ("20065883", True)], meter_model="ARAD M20")
+    card = kit.send_photo([STUTTERED, STUTTERED, last, READ_RIGHT]).snapshot.card
+    assert card["kind"] == "serial_choice"
+    assert [o["label"] for o in card["options"]] == ["27207355", "20065883"]
+    assert kit.model.meter_reads == 3
+
+
+@pytest.mark.parametrize(
+    ("photo", "meter_model"),
+    [
+        # A number of the model's length is listed.
+        (READ_RIGHT, "ARAD M20"),
+        # The account has no meter of the photo's model, so no length is expected.
+        (STUTTERED, "SENSUS 620"),
+        (STUTTERED, None),
+        # A photo listing no number is unreadable, not misread.
+        (water(752, serials=[], meter_model="ARAD M20"), "ARAD M20"),
+    ],
+)
+def test_a_read_no_expected_length_contradicts_is_read_once(env, ddb, photo, meter_model):
+    kit = Kit()
+    kit.meter(kit.apartment(), "2720842", "water", [], meter_model=meter_model)
+    kit.send_photo(photo)
+    assert kit.model.meter_reads == 1
+
+
 def test_an_uncertain_value_is_proposed_with_its_doubt(env, ddb):
     kit = Kit()
     _water_apartment(kit, [reading("2026-10-01", 1000)])

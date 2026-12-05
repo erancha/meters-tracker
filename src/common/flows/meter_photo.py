@@ -7,10 +7,11 @@ owner picks. A photo of no known meter family and no serial is read
 again as a previous statement, and one that is a statement is handed to the tariffs flow, dated
 like a reading. A water serial one character off exactly one live meter asks whether the photo is
 that meter's, and any other unknown serial is handed to the link flow, marked uncertain when its
-length differs from every live meter of the model the photo names. The value, date and serial
-take a typed edit on every step. A value that is the meter's own serial is no reading, so the card
-asks for the reading; one that is far above what the meter's history makes plausible is
-questioned before it is saved.
+length differs from every live meter of the model the photo names. A read listing no number of
+such a length is taken again, three reads at most, before any of this is decided. The value, date
+and serial take a typed edit on every step. A value that is the meter's own serial is no reading,
+so the card asks for the reading; one that is far above what the meter's history makes plausible
+is questioned before it is saved.
 
 Steps: serial_choice -> near_serial -> unreadable -> reading -> one of duplicate, lower_reading,
 above_next, jump, suggest_bill -> saved.
@@ -106,6 +107,8 @@ from common.model import MeterReadingResult, Operation, StatementResult
 logger = get_logger(__name__)
 
 KIND = "meter_photo"
+# The reads one photo gets at most, the first included.
+MAX_READS = 3
 # The steps whose card rests on data["other"], a copy of a saved reading.
 OTHER_STEPS = ("duplicate", "lower_reading", "above_next", "jump")
 STATEMENT, METER = PHOTO_KINDS
@@ -310,7 +313,7 @@ def start(
     item = new_item(seq, KIND, READING, None, data)
     engine.store.put_pending(user.email, item)
     try:
-        result, statement = _read(engine, image, media_type, kind)
+        result, statement = _read(engine, user, image, media_type, kind)
         reading_date, date_is_sent_day, date_is_taken_day = _reading_date(sent_on, taken_on)
     except Exception:
         engine.store.delete_pending(user.email, seq)
@@ -383,7 +386,7 @@ def _log_read(result: MeterReadingResult, data, near: str | None):
     line = {
         "event": "meter_read",
         "meter_type": result.meter_type,
-        "serials": [s.model_dump() for s in result.serials],
+        "serials": _listed(result),
         "serial": data["serial"],
         "candidates": [c.model_dump(exclude={"note"}) for c in result.candidates],
         "handwritten_label": result.handwritten_label,
@@ -394,18 +397,45 @@ def _log_read(result: MeterReadingResult, data, near: str | None):
 
 
 def _read(
-    engine, image, media_type, kind
+    engine, user, image, media_type, kind
 ) -> tuple[MeterReadingResult, None] | tuple[None, StatementResult]:
     """The meter the model reads in the photo, or the statement: kind forces one, and with none a
     photo of no known meter family and no serial that the model reads as a statement is one."""
     if kind == STATEMENT:
         return None, engine.model.read_statement(image, media_type)
-    result = engine.model.read_meter(image, media_type)
+    result = _read_meter(engine, user, image, media_type)
     if kind is None and result.meter_type == "unknown" and not result.serials:
         statement = engine.model.read_statement(image, media_type)
         if statement.is_statement:
             return None, statement
     return result, None
+
+
+def _read_meter(engine, user, image, media_type) -> MeterReadingResult:
+    """The model's read of the photo, taken again while it lists numbers none of which has a
+    length the account's live meters of its model share, up to MAX_READS reads: a language model
+    picks its answer with some randomness that no setting removes, so it can read one photo
+    differently from one call to the next, and a digit it adds or drops shows in the length. The
+    first read with a number of an expected length stands, else the last one."""
+    for _ in range(MAX_READS - 1):
+        result = engine.model.read_meter(image, media_type)
+        if not _lengths_all_unexpected(engine, user, result):
+            return result
+        logger.info(json.dumps({"event": "meter_reread", "serials": _listed(result)}))
+    return engine.model.read_meter(image, media_type)
+
+
+def _lengths_all_unexpected(engine, user, result: MeterReadingResult) -> bool:
+    """Whether a water photo lists numbers and none has a length the account's live meters of its
+    model share; never when the account has no such meter."""
+    if result.meter_type == "electricity" or not result.serials:
+        return False
+    lengths = _model_lengths(engine, user, result.model_dump())
+    return bool(lengths) and all(len(s.serial) not in lengths for s in result.serials)
+
+
+def _listed(result: MeterReadingResult) -> list[dict]:
+    return [s.model_dump() for s in result.serials]
 
 
 def _reopened(engine, user, item, reopen: Reopen) -> list[Reply]:
