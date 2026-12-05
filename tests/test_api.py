@@ -13,7 +13,7 @@ import pytest
 from conftest import ADMIN_EMAIL
 from engine_kit import ACCOUNT, Kit, electricity, options, reading
 
-from common import dates
+from common import dates, texts
 from handlers import api
 
 USER_EMAIL = ACCOUNT
@@ -48,9 +48,9 @@ def _body(result):
     return json.loads(result["body"])
 
 
-def _post_photo(kit, data=b"photo-0", media_type="image/jpeg"):
+def _post_photo(kit, data=b"photo-0", media_type="image/jpeg", **extra):
     kit.register_photo(data, electricity())
-    body = {"image": base64.b64encode(data).decode(), "media_type": media_type}
+    body = {"image": base64.b64encode(data).decode(), "media_type": media_type, **extra}
     return api.handler(event("POST /turn", body), None)
 
 
@@ -135,6 +135,19 @@ def test_choice_on_handled_item_is_409(kit):
     assert result["statusCode"] == 409
     assert _body(result) == {"error": "already_handled", "snapshot": EMPTY_SNAPSHOT}
     assert len(kit.readings("E-392")) == 2
+
+
+def test_a_photos_taken_date_dates_its_reading(kit):
+    _seed_known_meter(kit)
+    card = _body(_post_photo(kit, taken_on="2026-10-27"))["snapshot"]["card"]
+    assert texts.TAKEN_DAY_LINE.format("27/10/2026") in card["lines"]
+
+
+@pytest.mark.parametrize("taken_on", ["27/10/2026", "2026-02-30", 20261027, ""])
+def test_a_malformed_taken_date_is_400(kit, taken_on):
+    result = _post_photo(kit, taken_on=taken_on)
+    assert result["statusCode"] == 400
+    assert _stored_keys() == []
 
 
 def test_oversized_image_is_400(kit):
@@ -284,9 +297,9 @@ def _assert_message_failed(result, caplog):
     assert any(r.levelname == "ERROR" and r.exc_info for r in caplog.records)
 
 
-def _post_failing_photo(kit):
+def _post_failing_photo(kit, **extra):
     kit.model.read_meter = _provider_down
-    body = {"image": base64.b64encode(b"photo-0").decode(), "media_type": "image/jpeg"}
+    body = {"image": base64.b64encode(b"photo-0").decode(), "media_type": "image/jpeg", **extra}
     return api.handler(event("POST /turn", body), None)
 
 
@@ -347,6 +360,16 @@ def test_retry_answers_a_failed_photo(kit, caplog):
 
     assert result["statusCode"] == 200
     assert _body(result)["snapshot"]["card"] is not None
+
+
+def test_a_retried_photo_keeps_its_taken_date(kit, caplog):
+    _seed_known_meter(kit)
+    _post_failing_photo(kit, taken_on="2026-10-27")
+    kit.register_photo(b"photo-0", electricity())
+    del kit.model.read_meter
+    [photo] = [m for m in _chat_messages() if m["image_key"]]
+    card = _body(api.handler(event("POST /turn", {"retry": photo["at"]}), None))["snapshot"]["card"]
+    assert texts.TAKEN_DAY_LINE.format("27/10/2026") in card["lines"]
 
 
 def test_retry_of_a_message_not_failed_is_409_with_the_snapshot(kit):

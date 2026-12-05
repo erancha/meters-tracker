@@ -23,10 +23,12 @@ photo, never the maker's brand or markings), read in the direction it is written
 sideways), or none when it cannot be read; owners write the apartment's name there, and on an
 electricity meter that label is the serial the photo goes by, so a photo of one with no label is
 unreadable, and its card asks for the label to be typed or photographed. A note sent with the
-photo that names a date sets the reading date; otherwise the reading is dated the day the photo
-was sent, which a retry on a later day keeps. Such a card marks the date as the day the photo was
-sent and says a photo taken on another day takes its date typed, since an old photo sent today
-would otherwise be saved as today's reading.
+photo that names a date sets the reading date; otherwise the day the photo was taken, which the
+browser reads from the photo's EXIF metadata and sends with it, when it is no later than the day
+the photo was sent, and the card says "(תאריך הצילום)"; otherwise the day the photo was sent. A
+retry on a later day keeps the date the first read had. A card dated the day the photo was sent
+marks it so and says a photo taken on another day takes its date typed, since an old photo sent
+today would otherwise be saved as today's reading.
 
 - **Statement.** A photo with no known meter type and no serial is read again as a previous
   statement; a statement becomes a tariffs card (see [Tariffs](domain-rules.md#tariffs)), dated

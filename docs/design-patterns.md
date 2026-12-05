@@ -173,9 +173,11 @@ surface, the day panel included, is in [Feature overview](features.md).
   never folds. `MessageList.tsx` marks the snapshot's card as live and the latest card of each
   seq the snapshot lists as queued, and shows the `photo` of those two kinds of card as a
   thumbnail.
-- **Photos** (`images.ts`) — the camera button takes a photo or picks existing ones; each is
-  scaled to 1600 px on its longer edge and re-encoded as JPEG, which keeps it under the API's
-  4 MiB limit. A thumbnail or the full-screen viewer fetches a link from `GET /files/{key+}`.
+- **Photos** (`images.ts`, `photoDate.ts`) — the camera button takes a photo or picks existing
+  ones; each is scaled to 1600 px on its longer edge and re-encoded as JPEG, which keeps it under
+  the API's 4 MiB limit. Re-encoding drops the photo's EXIF metadata, so the day it was taken is
+  read from the file first and sent with it as `taken_on`. A thumbnail or the full-screen viewer
+  fetches a link from `GET /files/{key+}`.
 - **Layout** — `activity.ts` derives the day panel's lists from the loaded messages, so the panel
   needs no request of its own and follows every refetch; its missing-tariffs line comes from the
   snapshot's `tariffs_missing`, true while a request for tariffs is open, even behind another card.

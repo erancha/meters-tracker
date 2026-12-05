@@ -44,10 +44,12 @@ and back, and a real-model check reads the readings that carry failed photos
   null when that type is unpriced), `source_image_key` (the statement photo, or null when
   typed).
 - `pending` — pk address, sk seq: `kind`, `status`, `step`, `version`, `data`.
-- `messages` — pk address, sk timestamp: `role`, `text`, `card`, `image_key`, `pdf_key`,
-  `choice`. A choice is recorded as a user message whose `text` is the option's label and whose
-  `choice` is `{pending, version}` of the card it answered; on any other message it is null.
-  A text or photo whose handling failed also holds `failed`, until a retry clears it, and a
+- `messages` — pk address, sk timestamp: `role`, `text`, `card`, `image_key`, `pdf_key`, `choice`,
+  `taken_on` (the day a photo's EXIF says it was taken, null when it names none or the message is no
+  photo; absent on a row, read as null). A choice is recorded as a user message whose `text` is the
+  option's label and whose `choice` is `{pending, version}` of the card it answered; on any other
+  message it is null. A text or photo whose handling failed also holds `failed`, until a retry
+  clears it, and a
   retried one holds `retried_at`, the stamp of its latest retry. A meter photo's message holds
   `reading` once the model has answered: `state` (`awaiting`, `saved` or `dropped`), `meter_type`,
   `apartment` and `property`, updated each time the photo's flow shows a card or ends. A typed

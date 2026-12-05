@@ -72,6 +72,7 @@ def _link_text(d):
         d["value_uncertain"],
         parse_iso(d["reading_date"]),
         d["date_is_sent_day"],
+        d["date_is_taken_day"],
         d["alternatives"],
         d["position"],
         d["hint_months"] if d["apartment_new"] else None,

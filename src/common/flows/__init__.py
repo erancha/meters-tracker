@@ -116,6 +116,8 @@ class Action:
     image: bytes | None = None
     media_type: str | None = None
     note: str | None = None
+    # The day a photo was taken, YYYY-MM-DD, as the browser read it from the photo's metadata.
+    taken_on: str | None = None
     choice: Choice | None = None
     retry: str | None = None
     # What the model made of text; the engine sets it before a flow sees the action.
@@ -442,7 +444,9 @@ def edit_read(data, field, value):
             value=value, position=None, alternatives=None, value_uncertain=False, resets=False
         )
     elif field == "date":
-        data.update(reading_date=value, date_is_sent_day=False, resets=False)
+        data.update(
+            reading_date=value, date_is_sent_day=False, date_is_taken_day=False, resets=False
+        )
     elif field == "serial":
         data.setdefault("read_serial", data["serial"])
         data.update(serial=value, serial_unreadable=False, serial_uncertain=False, resets=False)
@@ -466,6 +470,7 @@ def reading_text(data):
         data["value_uncertain"],
         parse_iso(data["reading_date"]),
         data["date_is_sent_day"],
+        data["date_is_taken_day"],
         data["alternatives"],
         data["position"],
     )

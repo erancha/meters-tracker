@@ -286,10 +286,21 @@ def _name_meter(engine, user, data, meter):
 
 
 def start(
-    engine, user, seq, image_key, image, media_type, note, sent_on, message_at, reopen=None
+    engine,
+    user,
+    seq,
+    image_key,
+    image,
+    media_type,
+    note,
+    sent_on,
+    taken_on,
+    message_at,
+    reopen=None,
 ) -> list[Reply]:
     """reopen is None for a photo as it arrives, else the Reopen of a dropped photo read again.
-    The data's as_meter marks a photo the owner says is a meter's."""
+    taken_on is the day the photo's metadata says it was taken, None when it names none. The
+    data's as_meter marks a photo the owner says is a meter's."""
     bill.park_waiting(engine, user)
     kind = None if reopen is None else reopen.kind
     data = {
@@ -303,13 +314,15 @@ def start(
     engine.store.put_pending(user.email, item)
     try:
         result, statement = _read(engine, image, media_type, kind)
-        reading_date, date_is_sent_day = _reading_date(engine, note, sent_on)
+        reading_date, date_is_sent_day, date_is_taken_day = _reading_date(
+            engine, note, sent_on, taken_on
+        )
     except Exception:
         engine.store.delete_pending(user.email, seq)
         raise
     if statement is not None:
         return tariffs.from_statement(engine, user, item, statement, reading_date, date_is_sent_day)
-    _set_read(item, result, reading_date, date_is_sent_day)
+    _set_read(item, result, reading_date, date_is_sent_day, date_is_taken_day)
     data = item["data"]
     asking = _choose_serial(engine, user, data)
     if reopen is not None:
@@ -357,6 +370,7 @@ def typed(engine, user, serial, value) -> list[Reply]:
         "meter_model": None,
         "reading_date": engine.clock().isoformat(),
         "date_is_sent_day": False,
+        "date_is_taken_day": False,
         "value": value,
         "value_uncertain": False,
         "resets": False,
@@ -537,12 +551,15 @@ def meter_identity(result: MeterReadingResult) -> dict:
     }
 
 
-def _set_read(item, result: MeterReadingResult, reading_date, date_is_sent_day: bool):
+def _set_read(
+    item, result: MeterReadingResult, reading_date, date_is_sent_day: bool, date_is_taken_day: bool
+):
     item["data"].update(
         result.model_dump(),
         **meter_identity(result),
         reading_date=reading_date,
         date_is_sent_day=date_is_sent_day,
+        date_is_taken_day=date_is_taken_day,
         value=None,
         value_uncertain=False,
         resets=False,
@@ -566,7 +583,7 @@ def ask_retake(engine, user, item) -> list[Reply]:
         handwritten_label=None,
         meter_model=None,
     )
-    _set_read(item, nothing_read, engine.clock().isoformat(), True)
+    _set_read(item, nothing_read, engine.clock().isoformat(), True, False)
     return _ask_unreadable(engine, user, item, texts.UNREADABLE_PHOTO)
 
 
@@ -614,12 +631,17 @@ def _absorb_superseded(engine, user, item):
         drop(engine, user, other, [])
 
 
-def _reading_date(engine, note, sent_on) -> tuple[str, bool]:
-    """The note's date, else sent_on, since a retry may read a photo days after it was sent, and
-    whether it is sent_on. The note is classified as an edit of a form holding only the date. A
-    date that does not fit leaves sent_on, which the card shows and a typed date corrects."""
+def _reading_date(engine, note, sent_on, taken_on) -> tuple[str, bool, bool]:
+    """The reading's date, then whether it is sent_on and whether it is the taken day: the note's
+    date, else the day the photo was taken, else sent_on, the day it was sent and not the day it
+    is read, since a retry may read a photo days later. The note is classified as an edit of a
+    form holding only the date. A note date that does not fit, or a taken day after sent_on,
+    leaves the next source; the card shows the date, which a typed date corrects."""
+    fallback = (sent_on, True, False)
+    if taken_on is not None and taken_on <= sent_on:
+        fallback = (taken_on, False, True)
     if note is None:
-        return sent_on, True
+        return fallback
     sent_day = parse_iso(sent_on)
     intent = engine.model.classify(
         note, form_context({"date": sent_on}), sent_day, lambda query: prompts.NOTE_HAS_NO_RECORDS
@@ -629,11 +651,11 @@ def _reading_date(engine, note, sent_on) -> tuple[str, bool]:
         o.value for o in intent.operations if o.target == CARD_TARGET and o.field in (None, "date")
     ]
     if intent.intent != "edit" or not named:
-        return sent_on, True
+        return fallback
     try:
-        return parse(field_for("card", "date"), named[0], sent_day), False
+        return parse(field_for("card", "date"), named[0], sent_day), False, False
     except InvalidValue:
-        return sent_on, True
+        return fallback
 
 
 def route(engine, user, item) -> list[Reply]:

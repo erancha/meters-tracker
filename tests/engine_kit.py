@@ -152,11 +152,13 @@ class Kit:
         self._photos[digest] = result
         self._statements[digest] = as_statement
 
-    def send_photo(self, result, note=None, as_statement=NOT_STATEMENT):
-        """Sends a photo the model reads as result, and as as_statement when result is no meter."""
+    def send_photo(self, result, note=None, as_statement=NOT_STATEMENT, taken_on=None):
+        """Sends a photo the model reads as result, and as as_statement when result is no meter;
+        taken_on is the date the browser read from the photo."""
         image = f"photo-{len(self._photos)}".encode()
         self.register_photo(image, result, as_statement)
-        return self.engine.turn(self.user, Action(image=image, media_type="image/jpeg", note=note))
+        action = Action(image=image, media_type="image/jpeg", note=note, taken_on=taken_on)
+        return self.engine.turn(self.user, action)
 
     def choose(self, option):
         return self.choose_on(self.card(), option)

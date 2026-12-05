@@ -156,6 +156,30 @@ def test_a_photo_dated_the_day_it_was_sent_says_so(env, ddb):
     assert kit.card()["lines"][-1] == texts.DATE_LINE.format("10/10/2026")
 
 
+def test_a_photo_is_dated_the_day_it_was_taken_and_says_so(env, ddb):
+    kit = Kit()
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
+    kit.send_photo(water(1100), taken_on="2026-10-27")
+    assert kit.card()["lines"][-1] == texts.TAKEN_DAY_LINE.format("27/10/2026")
+    kit.choose("confirm")
+    assert kit.readings("W-1250")[-1]["date"] == "2026-10-27"
+
+
+def test_a_note_naming_a_date_outweighs_the_taken_date(env, ddb):
+    kit = Kit([edit("date", "2026-10-10")])
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
+    kit.send_photo(water(1100), note="צולם ב-10/10", taken_on="2026-10-27")
+    assert kit.card()["lines"][-1] == texts.DATE_LINE.format("10/10/2026")
+
+
+def test_a_taken_date_after_the_day_it_was_sent_keeps_the_day_it_was_sent(env, ddb):
+    kit = Kit()
+    _water_apartment(kit, [reading("2026-10-01", 1000)])
+    kit.send_photo(water(1100), taken_on="2026-10-30")
+    sent_day = texts.SENT_DAY_LINES[0].format("29/10/2026")
+    assert kit.card()["lines"][-2:] == [sent_day, texts.SENT_DAY_LINES[1]]
+
+
 def test_backdated_reading_inserts_by_date(env, ddb):
     kit = Kit([edit("date", "2026-10-10")])
     _water_apartment(kit, [reading("2026-10-01", 1000), reading("2026-10-20", 1100)])

@@ -257,7 +257,9 @@ class Engine:
         if action.image is not None:
             seq = self.stamp()
             image_key = self.files.put_image(user.account, seq, action.image, action.media_type)
-            message = self._append(user, "user", action.note, image_key=image_key)
+            message = self._append(
+                user, "user", action.note, image_key=image_key, taken_on=action.taken_on
+            )
             sent_on = self.clock().isoformat()
             replies = self._handle(
                 user,
@@ -271,6 +273,7 @@ class Engine:
                     action.media_type,
                     action.note,
                     sent_on,
+                    action.taken_on,
                     message["at"],
                 ),
             )
@@ -441,6 +444,8 @@ class Engine:
             media_type,
             message["text"],
             sent_on,
+            # taken_on is absent on a photo message stored without one.
+            message.get("taken_on"),
             message["at"],
             reopen,
         )
@@ -843,9 +848,12 @@ class Engine:
             return self._append(user, "assistant", texts.admin_only())
         return self._append(user, "assistant", texts.welcome(user.role, user.account))
 
-    def _append(self, user, role, text, card=None, image_key=None, choice=None) -> dict:
+    def _append(
+        self, user, role, text, card=None, image_key=None, choice=None, taken_on=None
+    ) -> dict:
         """Records one message. A user's choice is recorded as the chosen option's label, with
-        choice naming the card it answered by pending seq and version."""
+        choice naming the card it answered by pending seq and version. A photo keeps the day it
+        was taken, so a retry dates its reading as the first read did."""
         message = {
             "at": self.stamp(),
             "role": role,
@@ -854,6 +862,7 @@ class Engine:
             "image_key": image_key,
             "pdf_key": None,
             "choice": choice,
+            "taken_on": taken_on,
         }
         self.store.append_message(user.email, message)
         return message

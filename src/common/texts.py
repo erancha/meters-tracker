@@ -66,6 +66,8 @@ SENT_DAY_LINES = [
     "תאריך: {} (יום שליחת התמונה)",
     "אם התמונה צולמה ביום אחר, אפשר לכתוב את התאריך שלה.",
 ]
+# A photo whose own metadata names the day it was taken is dated that day.
+TAKEN_DAY_LINE = "תאריך: {} (תאריך הצילום)"
 
 
 def reading_card(
@@ -77,17 +79,18 @@ def reading_card(
     value_uncertain,
     d: date,
     sent_day: bool,
+    taken_day: bool,
     alternatives,
     position,
 ):
-    """sent_day marks a date no one gave: the day the photo was sent."""
+    """sent_day marks a date no one gave: the day the photo was sent; taken_day marks the day the
+    photo's metadata says it was taken."""
     title = f"{meter_name(meter_type, serial)} · {property_name} / {apartment}"
     doubt = [VALUE_DOUBT] if value_uncertain else []
-    dated = (
-        [SENT_DAY_LINES[0].format(fmt(d)), SENT_DAY_LINES[1]]
-        if sent_day
-        else [DATE_LINE.format(fmt(d))]
-    )
+    if sent_day:
+        dated = [SENT_DAY_LINES[0].format(fmt(d)), SENT_DAY_LINES[1]]
+    else:
+        dated = [(TAKEN_DAY_LINE if taken_day else DATE_LINE).format(fmt(d))]
     if alternatives is None:
         value_line = f"קריאה: {number(value)} {UNITS[meter_type]}"
         return title, [value_line, *doubt, *dated]
@@ -1049,6 +1052,7 @@ def link_confirm(
     value_uncertain,
     d: date,
     sent_day: bool,
+    taken_day: bool,
     alternatives,
     position,
     hint_months,
@@ -1066,6 +1070,7 @@ def link_confirm(
         value_uncertain,
         d,
         sent_day,
+        taken_day,
         alternatives,
         position,
     )

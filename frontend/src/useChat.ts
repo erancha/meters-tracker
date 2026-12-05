@@ -20,10 +20,11 @@
  *
  * A turn lost to the network or a gateway timeout may still have been handled, so it only
  * refetches, with no failure notice; a photo's card then arrives from the server. A photo is
- * one turn each, all in flight together. Its local message carries an object URL; once the
- * server names the photo's stored key, that URL becomes the stored photo's link for the page's
- * life, and a photo that was never stored has its URL revoked. The refetch runs once the last
- * turn in flight settles, so it cannot drop the local messages of the others.
+ * one turn each, all in flight together, sent with the day its metadata says it was taken. Its
+ * local message carries an object URL; once the server names the photo's stored key, that URL
+ * becomes the stored photo's link for the page's life, and a photo that was never stored has its
+ * URL revoked. The refetch runs once the last turn in flight settles, so it cannot drop the local
+ * messages of the others.
  *
  * A photo the model is still reading when the gateway gives up arrives later as a card, which
  * no response carries; so while no card is shown, items wait and no turn is in flight, the chat
@@ -33,6 +34,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { downscale } from "./images";
+import { takenOn } from "./photoDate";
 import { fileKey } from "./fileQuery";
 import { ApiError, type Api } from "./api";
 import { jerusalemStamp } from "./messageTime";
@@ -224,10 +226,16 @@ export function useChat(api: Api, day: string) {
     objectUrls.current.add(url);
     turn.mutate({
       body: async () => {
+        const taken = takenOn(file);
         const scaled = decoding.current.then(() => downscale(file));
         decoding.current = scaled.catch(() => {});
         const { base64, mediaType } = await scaled;
-        return { image: base64, media_type: mediaType };
+        const takenDay = await taken;
+        return {
+          image: base64,
+          media_type: mediaType,
+          ...(takenDay === null ? {} : { taken_on: takenDay }),
+        };
       },
       day,
       local: { ...userMessage(null), localUrl: url, fileName: file.name },
