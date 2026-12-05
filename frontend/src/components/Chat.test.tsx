@@ -67,18 +67,6 @@ describe("Chat", () => {
     expect(screen.getByRole("button", { name: "אישור" })).toBeInTheDocument();
   });
 
-  it("keeps the live card in its own place, before later messages", async () => {
-    setup({
-      messages: [cardMessage(), message("assistant", "הודעה מאוחרת")],
-      snapshot: snapshot(card()),
-    });
-
-    const title = await screen.findByText("קריאה חדשה");
-    const later = screen.getByText("הודעה מאוחרת");
-
-    expect(title.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
   it("shows a reloaded answer in place of the card's buttons, with no bubble", async () => {
     const answered = cardMessage();
     setup({
@@ -178,6 +166,19 @@ describe("Chat", () => {
     expect(within(queuedCard).getByText(texts.queuedCard)).toBeInTheDocument();
     expect(within(queuedCard).queryByRole("button")).not.toBeInTheDocument();
     expect(screen.getByText("כרטיס שטופל").closest("li")).not.toHaveClass("live", "queued");
+  });
+
+  it("shows the live card last, below the cards queued behind it", async () => {
+    const live = card({ pending: "a", title: "כרטיס פעיל" });
+    const behind = card({ pending: "b", title: "כרטיס בתור" });
+    setup({
+      messages: [cardMessage(live), cardMessage(behind), message("assistant", "קורא את התמונה")],
+      snapshot: snapshot(live, ["b"]),
+    });
+
+    const shown = (await screen.findByText("כרטיס פעיל")).closest("li")!;
+    const cards = screen.getAllByRole("listitem").filter((li) => !li.matches(".thinking"));
+    expect(cards.at(-1)).toBe(shown);
   });
 
   it("shows the photo on waiting cards only, once per waiting photo", async () => {

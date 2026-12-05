@@ -169,10 +169,10 @@ surface, the day panel included, is in [Feature overview](features.md).
   polling stops.
 - **Cards** (`CardView.tsx`) — the buttons come from the snapshot card's options, a choice
   posts the card's `pending`, `version` and the option, and `foldChoices.ts` shows a recorded
-  choice in place on the card its `choice` names instead of as a bubble of its own; typed text
-  never folds. `MessageList.tsx` marks the snapshot's card as live and the latest card of each
-  seq the snapshot lists as queued, and shows the `photo` of those two kinds of card as a
-  thumbnail.
+  choice on the card its `choice` names instead of as a bubble of its own, moving the card to
+  where the choice was made; typed text never folds. `MessageList.tsx` marks the snapshot's card
+  as live and shows it last, marks the latest card of each seq the snapshot lists as queued, and
+  shows the `photo` of those two kinds of card as a thumbnail.
 - **Photos** (`images.ts`, `photoDate.ts`) — the camera button takes a photo or picks existing
   ones; each is scaled to 1600 px on its longer edge and re-encoded as JPEG, which keeps it under
   the API's 4 MiB limit. Re-encoding drops the photo's EXIF metadata, so the day it was taken is

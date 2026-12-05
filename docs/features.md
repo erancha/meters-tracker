@@ -107,8 +107,10 @@ leaves the address bar once shown, so a reload lands on the landing page.
   the request.
 - Only the card the server is waiting on has working buttons. It has an accent border and the
   tag `ממתין לתשובה`, so the next message's target is plain without counting. The latest card of
-  each item queued behind it is dashed and faded, tagged `בתור`, with no buttons. An answered card
-  shows the answer in place, as a done mark for the primary option or the marked chip for another.
+  each item queued behind it is dashed and faded, tagged `בתור`, with no buttons. The waiting card
+  shows last, just above the input box, below the queued ones. An answered card moves to where it
+  was answered, with the answer on it, as a done mark for the primary option or the marked chip
+  for another, and the reply below it.
 - A waiting card about a meter photo, the live one or a queued one, shows a small thumbnail of
   that photo beside its tag, which opens the full-screen viewer. Several photos sent at once each
   get a reply that shows its own photo, including a reply whose serial could not be read. An

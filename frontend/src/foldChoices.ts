@@ -2,9 +2,10 @@
  * Folds the user messages that record a card choice into the card they answered.
  *
  * The backend stores a choice as a user message whose text is the chosen option's label and
- * whose choice names the answered card by pending item and version. The chat shows the choice in
- * place on that card, so such a message gets no bubble of its own. Typed text never folds, even
- * when it equals a label.
+ * whose choice names the answered card by pending item and version. The chat shows the choice on
+ * that card, so such a message gets no bubble of its own, and the card moves to where the choice
+ * was made: cards sent while it waited stay above it, and the reply to the choice follows it.
+ * Typed text never folds, even when it equals a label.
  */
 import type { Message } from "./types";
 
@@ -21,11 +22,12 @@ export function foldChoices<M extends Message>(messages: M[]): Entry<M>[] {
     if (answered !== null) {
       // A card re-sent at the same version (a reply the backend did not understand) repeats in
       // the history; the choice answers its latest copy.
-      const target = [...entries].reverse().find((e) =>
+      const at = entries.map((e) =>
         e.answer === null && e.message.card?.pending === answered.pending &&
-          e.message.card.version === answered.version);
-      if (target !== undefined) {
-        target.answer = message.text;
+          e.message.card.version === answered.version).lastIndexOf(true);
+      if (at !== -1) {
+        const [target] = entries.splice(at, 1);
+        entries.push({ ...target, answer: message.text });
         continue;
       }
     }

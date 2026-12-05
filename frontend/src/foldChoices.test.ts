@@ -38,8 +38,8 @@ describe("foldChoices", () => {
       ...cards.slice(0, n).map((c) => answer(c, "אישור")),
     ]).map((e) => [e.message.card!.pending, e.answer]);
 
-    expect(answered(1)).toEqual([["a", "אישור"], ["b", null], ["c", null]]);
-    expect(answered(2)).toEqual([["a", "אישור"], ["b", "אישור"], ["c", null]]);
+    expect(answered(1)).toEqual([["b", null], ["c", null], ["a", "אישור"]]);
+    expect(answered(2)).toEqual([["c", null], ["a", "אישור"], ["b", "אישור"]]);
     expect(answered(3)).toEqual([["a", "אישור"], ["b", "אישור"], ["c", "אישור"]]);
   });
 
@@ -50,16 +50,18 @@ describe("foldChoices", () => {
     const entries = foldChoices([cardMsg(first), cardMsg(second), answer(first, "אישור")]);
 
     expect(entries.map((e) => [e.message.card!.version, e.answer]))
-      .toEqual([[1, "אישור"], [2, null]]);
+      .toEqual([[2, null], [1, "אישור"]]);
   });
 
-  it("folds the answer of an older card arriving after a newer card", () => {
+  it("moves an answered card to where its answer was given, below the cards sent since", () => {
     const older = card({ pending: "a", title: "ישן", options: [{ id: "x", label: "א" }] });
     const newer = card({ pending: "b", title: "חדש", options: [{ id: "y", label: "ב" }] });
 
-    const entries = foldChoices([cardMsg(older), cardMsg(newer), answer(older, "א")]);
+    const entries = foldChoices([
+      cardMsg(older), cardMsg(newer), answer(older, "א"), message("assistant", "נשמר"),
+    ]);
 
-    expect(entries.map((e) => [e.message.card!.pending, e.answer]))
-      .toEqual([["a", "א"], ["b", null]]);
+    expect(entries.map((e) => [e.message.card?.pending ?? e.message.text, e.answer]))
+      .toEqual([["b", null], ["a", "א"], ["נשמר", null]]);
   });
 });

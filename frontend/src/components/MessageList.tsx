@@ -1,13 +1,14 @@
 /**
- * The scrolling thread: history messages in order. A message with a card shows only the card
- * (its text repeats the card); the snapshot's card gets its buttons and the live mark on the
- * latest history message carrying it, or at the end when none does, and the latest card of each
- * item queued behind it is marked as queued. A live or queued card shows a thumbnail of the photo
- * it answers when it names one, so each waiting photo is shown once beside its card; answered
- * cards show none, which keeps a long flow from repeating its photo on every step. Choice
- * messages are folded into their cards. A photo shows as a thumbnail that opens the full-screen
- * lightbox. A user message shows its date and time, its latest retry's time, and a retry button
- * while it has failed.
+ * The scrolling thread: history messages in order, an answered card where its answer was given
+ * (foldChoices). A message with a card shows only the card (its text repeats the card); the
+ * snapshot's card gets its buttons and the live mark on the latest history message carrying it,
+ * or a bubble of its own when none does, and either way shows last, beside the composer, below
+ * the cards queued behind it; the latest card of each of those is marked as queued. A live or
+ * queued card shows a thumbnail of the photo it answers when it names one, so each waiting photo
+ * is shown once beside its card; answered cards show none, which keeps a long flow from repeating
+ * its photo on every step. Choice messages are folded into their cards. A photo shows as a
+ * thumbnail that opens the full-screen lightbox. A user message shows its date and time, its
+ * latest retry's time, and a retry button while it has failed.
  *
  * The thinking line's row is always the thread's last, invisible and blank while no turn is in
  * flight, so the line shows and goes without moving a card whose buttons the owner is about to
@@ -87,6 +88,8 @@ export function MessageList({
   const isPhoto = (m: LocalMessage) => m.image_key !== null || m.localUrl !== undefined;
   const bubble = (m: LocalMessage) =>
     `msg ${m.role === "user" ? "user" : "bot"}${isPhoto(m) ? " photo" : ""}`;
+  const shown = entries.map((entry, i) => ({ entry, i }));
+  if (liveIndex !== -1) shown.push(...shown.splice(liveIndex, 1));
   const place = (i: number): Place =>
     i === liveIndex ? "live" : queuedIndexes.has(i) ? "queued" : null;
   // A waiting card's mark and the photo it answers, above the card itself.
@@ -103,7 +106,7 @@ export function MessageList({
 
   return (
     <ul className="msgs" ref={list}>
-      {entries.map(({ message: m, answer }, i) => (
+      {shown.map(({ entry: { message: m, answer }, i }) => (
         <li key={i} className={`${bubble(m)} ${place(i) ?? ""}${m.at === focused ? " focused" : ""}`}
             data-at={m.at}>
           {isPhoto(m) && (
