@@ -124,6 +124,7 @@ CARDS = {
             False,
             FIRST_DAY,
             False,
+            False,
             TWO_NUMBERS,
             "top",
             2,
@@ -134,7 +135,17 @@ CARDS = {
     ),
     "reading": _card(
         texts.reading_card(
-            "electricity", SERIAL, APARTMENT, PROPERTY, CLOSING, False, TODAY, True, None, "top"
+            "electricity",
+            SERIAL,
+            APARTMENT,
+            PROPERTY,
+            CLOSING,
+            False,
+            TODAY,
+            True,
+            False,
+            None,
+            "top",
         ),
         ["confirm"],
     ),
@@ -158,7 +169,17 @@ CARDS = {
     # The reading card after it asked again for the serial.
     "reading_asked_serial": _card(
         texts.reading_card(
-            "electricity", SERIAL, APARTMENT, PROPERTY, CLOSING, False, TODAY, True, None, "top"
+            "electricity",
+            SERIAL,
+            APARTMENT,
+            PROPERTY,
+            CLOSING,
+            False,
+            TODAY,
+            True,
+            False,
+            None,
+            "top",
         ),
         ["confirm"],
     ),
