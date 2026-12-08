@@ -1,9 +1,9 @@
 /* The signed-out landing page: a card with the app's heading, pitch, steps, details toggle and
-   Google sign-in area, and the links under it. The markup it styles is loan-simulator's
+   Google sign-in area, and the links under it. The markup it styles is loan-analyzer's
    Landing.tsx, SignInButton.tsx and SignInReasons.tsx.
 
-   Copied byte for byte from loan-simulator into every repo with a Google sign-in landing page;
-   edit it only in loan-simulator, then copy it. Every rule is scoped under .landing, its tokens,
+   Copied byte for byte from loan-analyzer into every repo with a Google sign-in landing page;
+   edit it only in loan-analyzer, then copy it. Every rule is scoped under .landing, its tokens,
    font and dark mode included, so the host app's own rules and same-named tokens stay as they are,
    and the page reads the same in every app. */
 
