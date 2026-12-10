@@ -143,7 +143,7 @@ describe("Landing's explanation of signing in with Google", () => {
       "ההתחברות מאושרת על ידי Google.\u200F Google מוסרת לאפליקציה רק אימות לגבי"
         + " הזהות שלכם, ללא גישה לנתונים שלכם (מיילים, אנשי קשר ועוד).",
     );
-    expect(points[1]).toHaveTextContent("אפשר לנתק את האפליקציה בכל רגע מהגדרות חשבון Google.");
+    expect(points[1]).toHaveTextContent("אפשר לנתק את האפליקציה בכל רגע, בהגדרות חשבון Google שלכם.");
     expect(points[2]).toHaveTextContent("האפליקציה לא שומרת סיסמאות בכלל.");
     expect(points.map((point) => point.querySelector("strong"))).not.toContain(null);
     expect(container.textContent).not.toContain("**");
