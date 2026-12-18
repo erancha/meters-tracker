@@ -1,15 +1,16 @@
 /**
  * The signed-out screen, laid out like every Google sign-in landing page of this author's apps
  * (the shared styles/landing.css): one card holding the tab's icon, the app name, a tagline and
- * the running build, a short pitch and three numbered steps, a "יותר" toggle that adds the
+ * the running build, a one-line pitch and three numbered steps, a "יותר" toggle that adds the
  * details, and the Google sign-in button with a toggle under it that explains why signing in with
- * Google is safe; under the card, links to the demo with its length, a WhatsApp invite and the
- * source.
+ * Google is safe, whose line ends on the demo link so a phone's first screen shows it; under the
+ * card, links to a WhatsApp invite and the source.
  */
 import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { whatsAppInviteUrl } from "../invite";
 import { texts } from "../texts";
-import { demoFlashClass } from "./demoFlash";
+import { isFirstLandingVisit } from "./landingVisit";
 
 // The animated walkthrough, published beside the app by deploy.sh --frontend.
 const DEMO_PATH = "demo.html";
@@ -31,11 +32,13 @@ function LinkMark({ mark }: { mark: string }) {
 /**
  * The toggle under the sign-in button and the text it opens in place, ending with a link to
  * Google's own account of signing in. A close button at the end of the toggle's line closes it
- * too, and the link marks that it opens a new tab, so it is not taken for the way out.
+ * too, and the link marks that it opens a new tab, so it is not taken for the way out. While it
+ * is closed, the end of the toggle's line holds beside, what the landing places there.
  */
-function SignInReasons({ open, onOpenChange }: {
+function SignInReasons({ open, onOpenChange, beside }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  beside: ReactNode;
 }) {
   const toggle = useRef<HTMLButtonElement>(null);
   const text = useRef<HTMLDivElement>(null);
@@ -50,6 +53,7 @@ function SignInReasons({ open, onOpenChange }: {
                 onClick={() => onOpenChange(!open)}>
           {texts.signInWhy}
         </button>
+        {!open && beside}
         {open && (
           <button type="button" className="sign-in-why-close" aria-label={texts.signInWhyClose}
                   onClick={() => {
@@ -86,7 +90,7 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
   };
   const [explained, setExplained] = useState(false);
   return (
-    <main className="landing">
+    <main className={isFirstLandingVisit() ? "landing landing-first-visit" : "landing"}>
       <div className="landing-card" onClick={foldOnExplain}>
         <h1 className="app-heading">
           {/* The same file as the tab's icon, so the two cannot drift apart; decorative. */}
@@ -95,9 +99,7 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
         {/* Siblings of the heading, so the heading's accessible name stays the bare title. */}
         <p className="app-tagline landing-flash">{texts.appTagline}</p>
         <p className="app-version">{texts.appVersion(__APP_VERSION__, __APP_COMMIT_DATE__)}</p>
-        {texts.landingPitch.map((line) => (
-          <p key={line} className="landing-pitch"><Rich text={line} /></p>
-        ))}
+        <p className="landing-pitch"><Rich text={texts.landingPitch} /></p>
         <ol className="landing-steps">
           {texts.landingSteps.map((step) => (
             <li key={step.title}>
@@ -110,7 +112,7 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
             {texts.landingDetails.map((detail) => <li key={detail}><Rich text={detail} /></li>)}
           </ul>
         )}
-        <button type="button" className="landing-more landing-flash" aria-expanded={expanded}
+        <button type="button" className="landing-more" aria-expanded={expanded}
                 onClick={() => setExpanded(!expanded)}>
           {expanded ? texts.less : texts.more}
         </button>
@@ -120,16 +122,16 @@ export function Landing({ onSignIn }: { onSignIn: () => void }) {
           <button type="button" className="sign-in-button" onClick={onSignIn}>
             <span className="sign-in-mark" aria-hidden="true">G</span>{texts.signIn}
           </button>
-          <SignInReasons open={explained} onOpenChange={setExplained} />
+          <SignInReasons open={explained} onOpenChange={setExplained} beside={
+            // The demo is this site's own page: its tab keeps the tie to this one.
+            <a href={DEMO_PATH} className="demo-link landing-flash" target="_blank" rel="opener"
+               title={texts.demoHint}>
+              <LinkMark mark={texts.demoMark} />{texts.demo}
+            </a>
+          } />
         </div>
       </div>
       <footer className="landing-links">
-        {/* The demo is this site's own page: its tab keeps the tie to this one. */}
-        <a href={DEMO_PATH} className={`landing-flash ${demoFlashClass() ?? ""}`} target="_blank" rel="opener"
-           title={texts.demoHint}>
-          <LinkMark mark={texts.demoMark} />{texts.demo} ({texts.demoLength}
-          <sup>{texts.demoLengthMark}</sup>)
-        </a>
         <a href={whatsAppInviteUrl()} target="_blank" rel="noreferrer">
           <LinkMark mark={texts.inviteMark} />{texts.invite}
         </a>

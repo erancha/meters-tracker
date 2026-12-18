@@ -26,8 +26,6 @@
      that sets the text about Google apart from the pitch above it. */
   --sign-in-panel: #f7fcf8;
   --sign-in-panel-ink: #17633a;
-  /* The sign-in button's border while its width pulses. */
-  --sign-in-pulse-border: #000;
   position: fixed;
   inset: 0;
   overflow-y: auto;
@@ -60,13 +58,17 @@
     --sign-in-mark: var(--accent);
     --sign-in-panel: #121d17;
     --sign-in-panel-ink: #8fdcb0;
-    --sign-in-pulse-border: #fff;
   }
 }
 
 /* The one flash of every element that draws the eye when the page opens: each half second its
    text turns between the accent blue and a lighter blue on light blue, then rests at its own
-   style. It runs no flashes unless a later rule for the element sets how many. */
+   style. It runs no flashes unless a later rule for the element sets how many.
+
+   Two elements flash when the page opens, in an order the visit decides. On a browser's first
+   visit (.landing-first-visit) the demo link flashes twice at 5 seconds, then the sign-in button
+   once at 9. On a later visit the button, which the person came for, flashes once at 3 seconds,
+   then the demo link once at 6. The page is quiet from then on. */
 .landing .landing-flash {
   padding-inline: 4px;
   border-radius: 4px;
@@ -175,19 +177,26 @@
   color: var(--mute);
 }
 
-/* The demo link flashes on a browser's first two visits, 15 seconds after the page opens: five
-   one-second flashes on the first visit, two on the second. The page picks the class per visit. */
-.landing .landing-links .demo-flash-first,
-.landing .landing-links .demo-flash-second {
-  animation-delay: 15s;
+/* The demo link, on the line under the sign-in button. */
+.landing .demo-link {
+  color: var(--mute);
+  font-size: 0.9rem;
+  white-space: nowrap;
+  animation-delay: 6s;
+  animation-iteration-count: 1;
 }
 
-.landing .landing-links .demo-flash-first {
-  animation-iteration-count: 5;
-}
-
-.landing .landing-links .demo-flash-second {
+.landing-first-visit .demo-link {
+  animation-delay: 5s;
   animation-iteration-count: 2;
+}
+
+/* From 48rem the line is wider than its two items, so the demo link follows the sign-in question
+   and the three items under the pitch read as one group; on a phone it stays at the line's end. */
+@media (width >= 48rem) {
+  .landing .demo-link {
+    margin-inline: 20px auto;
+  }
 }
 
 .landing .link-mark {
@@ -242,6 +251,11 @@
   line-height: 1.5;
 }
 
+/* The detail on where offers come from flashes for three seconds each time the details open. */
+.landing .landing-details .landing-flash {
+  animation-iteration-count: 3;
+}
+
 .landing .landing-details li + li {
   margin-block-start: 6px;
 }
@@ -260,12 +274,8 @@
   font-weight: 700;
 }
 
-/* Five one-second flashes draw the eye to the details toggle 30 seconds after the page opens, once
-   the sign-in button's pulses are over, for a visitor still reading. */
 .landing .landing-more {
-  margin: 4px 0 20px;
-  animation-delay: 30s;
-  animation-iteration-count: 5;
+  margin: 0 0 20px;
 }
 
 .landing .landing-more::before,
@@ -317,16 +327,8 @@
   color: var(--sign-in-panel-ink);
 }
 
-/* A visitor still on the page after 20 seconds, once the demo link's flashes are over, sees the
-   button's width pulse twice: each pulse changes it by 10px every 0.1 seconds, to 90px off
-   its own width, then back the same way. From 48rem the button widens, its padding growing on both
-   sides; on a phone, where it already fills the card, it narrows toward the card's middle
-   instead. While the pulses run, the button's border turns black, white in dark mode,
-   and returns to its own colour when they end. */
 .landing .sign-in-button {
-  --sign-in-pulse-period: 1.8s;
-  --sign-in-pulse-count: 2;
-  padding: 0.6rem calc(2.5rem + var(--sign-in-pulse) / 2);
+  padding: 0.6rem 2.5rem;
   border: 1px solid var(--sign-in-border);
   border-radius: 999px;
   background: var(--panel);
@@ -334,40 +336,17 @@
   font: inherit;
   font-weight: 600;
   cursor: pointer;
-  /* Nine 0.1-second steps each way, so each half of a pulse takes 0.9 seconds. The border's colour
-     holds for exactly as long as all the pulses together. */
-  animation:
-    sign-in-width-pulse var(--sign-in-pulse-period) steps(9) 20s var(--sign-in-pulse-count),
-    sign-in-pulse-border calc(var(--sign-in-pulse-period) * var(--sign-in-pulse-count)) 20s;
+  animation: landing-attention-flash 1s step-end 3s 1;
 }
 
-@keyframes sign-in-pulse-border {
-  from,
-  to {
-    border-color: var(--sign-in-pulse-border);
-  }
-}
-
-/* How far the pulse has moved the button's width from its own. Registered as a length, so the
-   animation steps through the values between its keyframes rather than flipping from one end to
-   the other halfway. */
-@property --sign-in-pulse {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-@keyframes sign-in-width-pulse {
-  50% {
-    --sign-in-pulse: 90px;
-  }
+.landing-first-visit .sign-in-button {
+  animation-delay: 9s;
 }
 
 @media (width < 48rem) {
   .landing .sign-in-button {
     align-self: center;
-    width: calc(100% - var(--sign-in-pulse));
-    padding-inline: 2.5rem;
+    width: 100%;
   }
 }
 

@@ -19,12 +19,15 @@ describe("Landing", () => {
       .toHaveTextContent(/^גירסה \d+\.\d+\.\d+, \d{2}\/\d{2}\/\d{4}$/);
   });
 
-  it("pitches the photo and the chat, then three numbered steps, the marks in bold", () => {
+  it("pitches the photo in one opening line, then three numbered steps, the marks in bold", () => {
     const { container } = render(<Landing onSignIn={() => {}} />);
 
+    // One line above the steps keeps the card short enough for a phone's first screen to reach
+    // the demo link; the chat leads the details.
     const pitch = [...container.querySelectorAll(".landing-pitch")];
-    expect(pitch).toHaveLength(2);
+    expect(pitch).toHaveLength(1);
     expect(pitch[0].querySelector("strong")).toHaveTextContent(/^מצלמים את המונה/);
+    expect(texts.landingDetails[0]).toMatch(/^\*\*הכול בצ'אט, בעברית ובלי טפסים:\*\*/);
     const steps = [...container.querySelectorAll(".landing-steps > li")];
     expect(steps.map((step) => step.querySelector("strong")?.textContent)).toEqual([
       "מצלמים את המונה בצ'אט",
@@ -62,33 +65,60 @@ describe("Landing", () => {
     expect(more).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("links to the demo, the WhatsApp invite and the source under the card", () => {
+  it("links to the demo inside the card, on the line of the sign-in question", () => {
+    render(<Landing onSignIn={() => {}} />);
+
+    const demo = screen.getByRole("link", { name: "הדגמה" });
+    // On the sign-in question's line, where a phone's first screen shows it.
+    const why = screen.getByRole("button", { name: texts.signInWhy });
+    expect(demo.parentElement).toBe(why.parentElement);
+    expect(demo).toHaveClass("demo-link", "landing-flash");
+    expect(demo).toHaveAttribute("href", "demo.html");
+    expect(demo).toHaveAttribute("target", "_blank");
+    expect(demo).toHaveAttribute("rel", "opener");
+    expect(demo.querySelector(".link-mark")).toHaveAttribute("aria-hidden", "true");
+    // The tooltip states the demo's length at the speed it starts at, and says so on its second
+    // line.
+    expect(demo).toHaveAttribute("title", texts.demoHint);
+    expect(texts.demoHint.split("\n")).toEqual([
+      "הדגמה של כדקה וחצי; ניתן לעצור, לדלג ולשנות את המהירות; מומלץ לראות במסך מחשב",
+      "ההדגמה מתחילה במהירות כפולה; השעון שבה סופר לפי המהירות הרגילה.",
+    ]);
+  });
+
+  it("gives up the demo link's place to the close button while the explanation is open", async () => {
+    render(<Landing onSignIn={() => {}} />);
+
+    await toggle(texts.signInWhy);
+
+    expect(screen.queryByRole("link", { name: "הדגמה" })).not.toBeInTheDocument();
+  });
+
+  it("links to the WhatsApp invite and the source under the card", () => {
     const { container } = render(<Landing onSignIn={() => {}} />);
 
     const footer = container.querySelector("main.landing > footer.landing-links")!;
     const links = [...footer.querySelectorAll("a")];
     expect(links.map((link) => link.textContent)).toEqual([
-      "▶️הדגמה (כדקה וחצי*)", "💬הזמנת חברים ב-WhatsApp", "קוד המקור ב-GitHub",
+      "💬הזמנת חברים ב-WhatsApp", "קוד המקור ב-GitHub",
     ]);
-    const [demo, invite, source] = links;
-    expect(demo).toHaveAttribute("href", "demo.html");
-    expect(demo).toHaveAttribute("rel", "opener");
-    // The hint is the demo link's tooltip, so the line holds only the link names and the demo's
-    // length.
-    expect(demo).toHaveAttribute("title", texts.demoHint);
-    // The length is the demo's at its starting speed; the mark points to the hint's line saying so.
-    expect(demo.querySelector("sup")).toHaveTextContent("*");
-    expect(texts.demoHint.split("\n")[1]).toBe(
-      "* ההדגמה מתחילה במהירות כפולה; השעון שבה סופר לפי המהירות הרגילה.",
-    );
-    expect(demo.querySelector(".link-mark")).toHaveAttribute("aria-hidden", "true");
+    const [invite, source] = links;
     expect(invite).toHaveAttribute("rel", "noreferrer");
     expect(source).toHaveAttribute("href", "https://github.com/erancha/meters-tracker");
     expect(source).toHaveAttribute("rel", "noreferrer");
     for (const link of links) expect(link).toHaveAttribute("target", "_blank");
   });
 
-  it("prefills the invite as a received recommendation, in paragraphs, closing on the address",
+  it("marks a browser's first visit on the page, which orders its flashes", () => {
+    const { container } = render(<Landing onSignIn={() => {}} />);
+
+    // The first render of the test run is this browser's first visit to the landing page.
+    expect(container.querySelector("main.landing")).toHaveClass("landing-first-visit");
+    // The details toggle does not flash; only the demo link and the sign-in button do.
+    expect(screen.getByRole("button", { name: texts.more })).not.toHaveClass("landing-flash");
+  });
+
+  it("prefills the invite as a received recommendation, giving the app's address, then the demo's",
      () => {
     render(<Landing onSignIn={() => {}} />);
 
@@ -96,9 +126,16 @@ describe("Landing", () => {
     expect(href.startsWith("https://wa.me/?text=")).toBe(true);
     const message = decodeURIComponent(href.slice("https://wa.me/?text=".length));
     const paragraphs = message.split("\n\n");
-    expect(paragraphs).toHaveLength(texts.inviteMessage.length);
+    expect(paragraphs).toHaveLength(texts.inviteMessage.length + 1);
     expect(paragraphs[0]).toContain("קיבלתי המלצה");
-    expect(paragraphs.at(-1)).toBe(`${texts.inviteMessage.at(-1)}\n${window.location.origin}`);
+    // Each address sits right under the line that leads into it.
+    const { origin } = window.location;
+    expect(paragraphs.at(-2)).toBe(
+      `${texts.inviteMessage.at(-1)} ${texts.inviteFree}\n${origin}`,
+    );
+    expect(paragraphs.at(-1)).toBe(`${texts.inviteDemo}\n${origin}/demo.html`);
+    expect(texts.inviteFree).toBe("🎁 השימוש בחינם:");
+    expect(texts.inviteDemo).toBe("▶️ יש גם הדגמה קצרה, בלי להירשם:");
   });
 
   it("signs in through the handler it is given, from our own Google button", async () => {

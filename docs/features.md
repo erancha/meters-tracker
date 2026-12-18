@@ -16,13 +16,17 @@ app inside the phone of the [demo](demo/demo.html).
 
 A signed-out visitor sees one card, laid out like the landing pages of the author's other apps:
 the tab's gauge icon and the app's name, a tagline, and the build's version and commit date; a
-two-line pitch and three numbered steps; a "more" toggle that adds seven details condensing the
-README's overview, and folds them back; and the "sign in with Google" button. Under the button, a
-"why sign in with Google?" toggle opens a framed panel on why it is safe, ending with a link to
-Google's help page; a ✕ closes it. The page follows the system's dark mode. Below the card, one
-line of links opens the animated demo in a new tab, with a tooltip saying its speed can change and
-that it reads best on a computer; WhatsApp with an invite to the app prefilled as a received
-recommendation; and the source repository on GitHub. A sign-in whose
+one-line pitch and three numbered steps; a "more" toggle that adds eight details, the chat first,
+condensing the README's overview, and folds them back; and the "sign in with Google" button.
+Under the button, a "why sign in with Google?" toggle opens a framed panel on why it is safe,
+ending with a link to Google's help page; a ✕ closes it. The end of that toggle's line holds the
+link to the animated demo, so a phone's first screen shows it; it opens in a new tab, with a
+tooltip giving the demo's length at the double speed it starts at and that it reads best on a
+computer. On a browser's first visit the demo link flashes twice after 5 seconds, then the
+sign-in button once after 9; on a later visit the button flashes once after 3 seconds, then the
+demo link once after 6. The page follows the system's dark mode. Below the card, one line of
+links opens WhatsApp with an invite prefilled as a received recommendation, which gives the app's
+address and then the demo's, and the source repository on GitHub. A sign-in whose
 final step fails, or a first sign-in by an address not on the deployment's allowed list, shows the
 Hebrew reason in place of the chat; a refusal's reason names the deployment's admin address to ask
 for access. Beside it, one button starts sign-in again with another Google account, and a second

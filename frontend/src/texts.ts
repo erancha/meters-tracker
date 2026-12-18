@@ -3,8 +3,6 @@
 // The day strip's list buttons drop their word on the narrowest phones, keeping the count.
 const SAVED_WORD = "בוצעו";
 const HELD_WORD = "ממתינות";
-// The mark after the demo's length, which the second line of its hint explains.
-const DEMO_LENGTH_MARK = "*";
 
 export const texts = {
   appTitle: "מונים AI",
@@ -14,10 +12,10 @@ export const texts = {
   appTagline: "חיוב דירות לפי מוני מים וחשמל",
   // Landing copy. A **phrase** is set in bold. It condenses the root README's overview for a
   // landlord, and must stay aligned with it.
-  landingPitch: [
+  // The one line above the steps, so the card stays short enough for a phone's first screen to
+  // reach the demo link at the end of the sign-in question's line.
+  landingPitch:
     "**מצלמים את המונה, והמערכת עושה את השאר:** קוראת אותו, ומחשבת את הצריכה ואת החיוב של כל דירה.",
-    "**הכול בצ'אט, בעברית ובלי טפסים:** המערכת מציעה, ומאשרים בכפתור או מתקנים במילים פשוטות.",
-  ],
   // The pitch as numbered steps, since visitors skim prose but follow steps.
   landingSteps: [
     {
@@ -33,8 +31,9 @@ export const texts = {
       text: "מונה שלא חויב זמן מה מקבל הצעה להפיק חשבון, והדוח של החשבון מגיע במייל.",
     },
   ],
-  // What the "more" toggle adds under the steps.
+  // What the "more" toggle adds under the steps, led by the chat.
   landingDetails: [
+    "**הכול בצ'אט, בעברית ובלי טפסים:** המערכת מציעה, ומאשרים בכפתור או מתקנים במילים פשוטות.",
     "תמונה לא ברורה? המערכת **לא מנחשת**: היא מבקשת צילום חוזר או הקלדה.",
     "מונה חדש משויך לנכס ולדירה, שנוצרים לפי שם.",
     "**חשבון לפי בקשה:** לדירה או למונה אחד, עד כל תאריך, וכל חשבון מתחיל בדיוק איפה שהקודם נגמר.",
@@ -62,25 +61,26 @@ export const texts = {
   more: "יותר",
   less: "פחות",
   demo: "הדגמה",
-  // The demo's length at its starting speed, after its name and before the mark the hint's
-  // second line explains.
-  demoLength: "כדקה וחצי",
-  demoLengthMark: DEMO_LENGTH_MARK,
-  demoHint: "ניתן לעצור, לדלג ולשנות את המהירות; מומלץ לראות במסך מחשב\n" +
-    `${DEMO_LENGTH_MARK} ההדגמה מתחילה במהירות כפולה; השעון שבה סופר לפי המהירות הרגילה.`,
+  // The demo link's tooltip, which only a computer shows. Its first line states the demo's length
+  // at the speed it starts at; its second says why the demo's clock counts to twice that.
+  demoHint: "הדגמה של כדקה וחצי; ניתן לעצור, לדלג ולשנות את המהירות; מומלץ לראות במסך מחשב\n" +
+    "ההדגמה מתחילה במהירות כפולה; השעון שבה סופר לפי המהירות הרגילה.",
   // The marks before the demo and invite links, the same as the invite message's own.
   demoMark: "▶️",
   inviteMark: "💬",
   invite: "הזמנת חברים ב-WhatsApp",
-  // The invite's paragraphs, in the voice of a friend passing on a recommendation, since a
-  // landing-page visitor is not the developer. The page's own address follows the last one.
+  // The invite's pitch paragraphs, in the voice of a friend passing on a recommendation, since a
+  // landing-page visitor is not the developer. The last one ends on inviteFree.
   inviteMessage: [
     "היי! 👋 קיבלתי המלצה על אפליקציה לחיוב דירות לפי מוני מים וחשמל, למי שמשכיר דירות.",
     "📷 מצלמים את המונה בצ'אט, והיא קוראת אותו, מחשבת את הצריכה ואת החיוב, ומפיקה חשבון לכל" +
       " דירה.",
     "אין טפסים: היא מציעה, ומאשרים בכפתור או מתקנים במילים פשוטות.",
-    "▶️ יש שם גם הדגמה, שאפשר לראות בלי להתחבר:",
   ],
+  // Closes the last paragraph of the invite's pitch, leading into the app's address.
+  inviteFree: "🎁 השימוש בחינם:",
+  // The invite's closing paragraph, leading into the demo's address, which needs no sign-in.
+  inviteDemo: "▶️ יש גם הדגמה קצרה, בלי להירשם:",
   source: "קוד המקור ב-GitHub",
   signInAnotherAccount: "התחברות עם חשבון Google אחר",
   copyAdminEmail: "העתקת כתובת מנהל המערכת",
