@@ -260,6 +260,14 @@
   margin-block-start: 6px;
 }
 
+/* What is new, under the steps: smaller and muted, so it reads as an aside to them. */
+.landing .landing-card .landing-new {
+  margin: 0 0 15px;
+  color: var(--mute);
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
 /* The landing page's two toggles, each opening its text in place: a muted bold line led by an
    arrow that turns down when open. */
 .landing .landing-more,
