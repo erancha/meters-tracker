@@ -126,12 +126,12 @@ describe("Landing", () => {
     expect(href.startsWith("https://wa.me/?text=")).toBe(true);
     const message = decodeURIComponent(href.slice("https://wa.me/?text=".length));
     const paragraphs = message.split("\n\n");
-    expect(paragraphs).toHaveLength(texts.inviteMessage.length + 1);
+    expect(paragraphs).toHaveLength(texts.inviteMessage.length + 2);
     expect(paragraphs[0]).toContain("קיבלתי המלצה");
     // Each address sits right under the line that leads into it.
     const { origin } = window.location;
     expect(paragraphs.at(-2)).toBe(
-      `${texts.inviteMessage.at(-1)} ${texts.inviteFree}\n${origin}`,
+      `${texts.inviteFree}\n${origin}`,
     );
     expect(paragraphs.at(-1)).toBe(`${texts.inviteDemo}\n${origin}/demo.html`);
     expect(texts.inviteFree).toBe("🎁 השימוש בחינם:");

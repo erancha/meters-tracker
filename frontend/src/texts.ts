@@ -70,7 +70,7 @@ export const texts = {
   inviteMark: "💬",
   invite: "הזמנת חברים ב-WhatsApp",
   // The invite's pitch paragraphs, in the voice of a friend passing on a recommendation, since a
-  // landing-page visitor is not the developer. The last one ends on inviteFree.
+  // landing-page visitor is not the developer. inviteFree follows them as a paragraph of its own.
   inviteMessage: [
     "היי! 👋 קיבלתי המלצה על אפליקציה לחיוב דירות לפי מוני מים וחשמל, למי שמשכיר דירות.",
     "📷 מצלמים את המונה בצ'אט, והיא קוראת אותו, מחשבת את הצריכה ואת החיוב, ומפיקה חשבון לכל" +

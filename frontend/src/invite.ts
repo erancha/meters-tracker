@@ -10,8 +10,8 @@ const DEMO_PATH = "/demo.html";
 export function whatsAppInviteUrl(): string {
   const { origin } = window.location;
   const message = [
-    ...texts.inviteMessage.slice(0, -1),
-    `${texts.inviteMessage.at(-1)} ${texts.inviteFree}\n${origin}`,
+    ...texts.inviteMessage,
+    `${texts.inviteFree}\n${origin}`,
     `${texts.inviteDemo}\n${origin}${DEMO_PATH}`,
   ].join("\n\n");
   return `https://wa.me/?text=${encodeURIComponent(message)}`;
